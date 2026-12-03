@@ -1,13 +1,14 @@
 {
-  "background_color": "#003629",
-  "dir": "ltr",
+  "id": "/nafs-hay-v2/",
+  "name": "Nafs Hay - V2",
+  "short_name": "Nafs Hay V2",
+  "scope": "/nafs-hay-v2/",
+  "start_url": "/nafs-hay-v2/index.html",
   "display": "standalone",
-  "name": "Nafs Hay",
   "orientation": "portrait",
-  "scope": "/",
-  "short_name": "Nafs Hay",
-  "start_url": "index.html",
+  "background_color": "#003629",
   "theme_color": "#003629",
+  "dir": "ltr",
   "categories": [
     "community"
   ],

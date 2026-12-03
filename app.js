@@ -2,7 +2,39 @@
  * Green City PWA - Main Application Script
  */
 
-document.addEventListener('DOMContentLoaded', () => {
+// ============================================================================
+// SUPABASE CONFIGURATION & CLIENT
+// ============================================================================
+const SUPABASE_URL = 'https://igtjtwslhjeucfzmusxc.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_ZLWDSz3m4kch_ouj-FY1gQ_EYP910fk';
+
+let supabaseClient = null;
+let currentSession = null;
+let currentProfile = null;
+let isAuthRouting = false;
+let isSigningOut = false;
+
+function initSupabaseClient() {
+    if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+        console.warn('Supabase JS SDK is not loaded.');
+        return null;
+    }
+    if (
+        !SUPABASE_URL ||
+        !SUPABASE_ANON_KEY ||
+        SUPABASE_URL.includes('YOUR_SUPABASE_URL') ||
+        SUPABASE_ANON_KEY.includes('YOUR_SUPABASE_ANON_KEY')
+    ) {
+        console.warn('Please set SUPABASE_URL and SUPABASE_ANON_KEY in app.js.');
+        return null;
+    }
+    if (!supabaseClient) {
+        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    }
+    return supabaseClient;
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
     // Hide bottom nav immediately on load if starting on an auth view
     const bottomNav = document.querySelector('.bottom-nav');
     const activeView = document.querySelector('.app-view.active-view');
@@ -14,7 +46,9 @@ document.addEventListener('DOMContentLoaded', () => {
     initLeafletMap();
     registerServiceWorker(); // <-- PWA Service Worker Registration
     initLoginHandlers();     // <-- Login Form & Password Toggle Handlers
-    initSignUpHandlers();    // <-- Sign Up Routing & Password Toggle Handlers
+    initSignUpHandlers();    // <-- Sign Up Form & Password Toggle Handlers
+    initSignOutHandler();    // <-- Sign Out Button Handler
+    await initAuthSession(); // <-- Supabase Session Check & Auth State Sync
 });
 
 // Global reference for Leaflet map
@@ -36,6 +70,319 @@ window.toggleInterest = function(buttonElement) {
 };
 
 /**
+ * Helper: Show or clear feedback messages on Auth forms
+ */
+function setAuthFeedback(elementId, message, type = 'error') {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    if (!message) {
+        el.textContent = '';
+        el.style.display = 'none';
+        el.style.color = '';
+        return;
+    }
+    el.textContent = message;
+    el.style.display = 'block';
+    el.style.marginTop = '0.5rem';
+    el.style.fontSize = '0.85rem';
+    el.style.fontWeight = '600';
+    el.style.color = type === 'success' ? '#006d54' : '#ba1a1a';
+}
+
+/**
+ * Helper: Clear login and sign-up form inputs, feedback, and password visibility states
+ */
+function resetAuthForms() {
+	const loginForm = document.getElementById('login-form') || document.querySelector('#view-login form');
+	if (loginForm && typeof loginForm.reset === 'function') {
+		loginForm.reset();
+	}
+
+	const loginEmail = document.getElementById('login-email') || document.querySelector('#view-login input[type="email"], #view-login input[type="text"]');
+	const loginPassword = document.getElementById('password-field');
+	const loginEyeIcon = document.getElementById('eye-icon');
+	const toggleLoginBtn = document.getElementById('toggle-password');
+
+	if (loginEmail) loginEmail.value = '';
+	if (loginPassword) {
+		loginPassword.value = '';
+		loginPassword.type = 'password';
+	}
+	if (loginEyeIcon) loginEyeIcon.textContent = 'visibility';
+	if (toggleLoginBtn) toggleLoginBtn.setAttribute('aria-label', 'إظهار كلمة المرور');
+
+	const signupForm = document.getElementById('signup-form') || document.querySelector('#view-signup form');
+	if (signupForm && typeof signupForm.reset === 'function') {
+		signupForm.reset();
+	}
+
+	const fullNameInput = document.getElementById('fullName');
+	const signupEmailInput = document.getElementById('contactInfo');
+	const signupPassword = document.getElementById('signup-password-field');
+	const signupEyeIcon = document.getElementById('signup-eye-icon');
+	const toggleSignupBtn = document.getElementById('toggle-signup-password');
+
+	if (fullNameInput) fullNameInput.value = '';
+	if (signupEmailInput) signupEmailInput.value = '';
+	if (signupPassword) {
+		signupPassword.value = '';
+		signupPassword.type = 'password';
+	}
+	if (signupEyeIcon) signupEyeIcon.textContent = 'visibility';
+	if (toggleSignupBtn) toggleSignupBtn.setAttribute('aria-label', 'إظهار كلمة المرور');
+
+	setAuthFeedback('login-feedback', '');
+	setAuthFeedback('signup-feedback', '');
+}
+
+/**
+ * Helper: Toggle disabled/loading state on a submit button
+ */
+function setButtonLoading(button, isLoading, loadingText) {
+    if (!button) return;
+    if (!button.dataset.originalHtml) {
+        button.dataset.originalHtml = button.innerHTML;
+    }
+    button.disabled = isLoading;
+    if (isLoading && loadingText) {
+        button.innerHTML = `<span>${loadingText}</span>`;
+    } else if (!isLoading && button.dataset.originalHtml) {
+        button.innerHTML = button.dataset.originalHtml;
+    }
+}
+
+/**
+ * Helper: Translate common Supabase Auth error messages into Arabic
+ */
+function getFriendlyAuthError(error, fallbackMessage) {
+    const raw = (error && error.message ? error.message : '').toLowerCase();
+    if (!raw) return fallbackMessage;
+    if (raw.includes('invalid login credentials')) {
+        return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+    }
+    if (raw.includes('email not confirmed')) {
+        return 'يرجى تأكيد بريدك الإلكتروني أولاً قبل تسجيل الدخول.';
+    }
+    if (raw.includes('user already registered') || raw.includes('already exists')) {
+        return 'هذا البريد الإلكتروني مسجل بالفعل.';
+    }
+    if (raw.includes('password should be at least')) {
+        return 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.';
+    }
+    if (raw.includes('unable to validate email address') || raw.includes('invalid email')) {
+        return 'يرجى إدخال بريد إلكتروني صحيح.';
+    }
+    return error.message || fallbackMessage;
+}
+
+/**
+ * Load user profile from public.profiles and update UI display elements
+ */
+async function loadCurrentUserProfile(user, fallbackFullName = '') {
+	if (!user) {
+		currentProfile = null;
+		return null;
+	}
+
+	const client = initSupabaseClient();
+	if (!client) return null;
+
+	try {
+		const { data, error } = await client
+			.from('profiles')
+			.select('id, full_name, email, avatar_url, is_moderator, eco_points, rank_title, interests')
+			.eq('id', user.id)
+			.maybeSingle();
+
+		if (error) {
+			console.error('Error loading user profile:', error);
+		}
+
+		const resolvedName =
+			(data && data.full_name && data.full_name.trim()) ||
+			(fallbackFullName && fallbackFullName.trim()) ||
+			(user.user_metadata && user.user_metadata.full_name && user.user_metadata.full_name.trim()) ||
+			(user.email ? user.email.split('@')[0] : 'مستخدم');
+
+		const resolvedEmail =
+			(data && data.email && data.email.trim()) ||
+			(user.email ? user.email.trim() : '');
+
+		currentProfile = data
+			? { ...data, full_name: resolvedName, email: resolvedEmail }
+			: {
+				  id: user.id,
+				  full_name: resolvedName,
+				  email: resolvedEmail,
+				  is_moderator: false
+			  };
+
+		applyProfileToUI(currentProfile);
+		return currentProfile;
+	} catch (err) {
+		console.error('Unexpected error fetching profile:', err);
+		return null;
+	}
+}
+
+function applyProfileToUI(profile) {
+	const greetingTitle = document.querySelector('#view-home .greeting-title');
+	const profileNameEl = document.querySelector('#view-account .profile-name');
+	const profileIdEl = document.querySelector('#view-account .profile-id');
+
+	if (!profile) {
+		if (greetingTitle) {
+			greetingTitle.textContent = 'أهلاً بك';
+		}
+		if (profileNameEl) {
+			profileNameEl.textContent = 'مستخدم';
+		}
+		if (profileIdEl) {
+			profileIdEl.textContent = 'عضوية نشطة: #EG-84291';
+		}
+		return;
+	}
+
+	if (greetingTitle && profile.full_name) {
+		greetingTitle.textContent = `أهلاً بك، ${profile.full_name}`;
+	}
+
+	if (profileNameEl && profile.full_name) {
+		profileNameEl.textContent = profile.full_name;
+	}
+
+	if (profileIdEl) {
+		const emailToShow =
+			(profile.email && profile.email.trim()) ||
+			(currentSession && currentSession.user && currentSession.user.email) ||
+			'';
+		profileIdEl.textContent = emailToShow || 'عضوية نشطة: #EG-84291';
+	}
+}
+
+/**
+ * Initialize Supabase session check and listen for auth state changes
+ */
+async function initAuthSession() {
+    const client = initSupabaseClient();
+    if (!client) return;
+
+    try {
+        const { data, error } = await client.auth.getSession();
+        if (error) {
+            console.error('Error getting session:', error);
+        }
+
+        currentSession = data && data.session ? data.session : null;
+
+        if (currentSession && currentSession.user) {
+            await loadCurrentUserProfile(currentSession.user);
+            isAuthRouting = true;
+            if (typeof window.switchView === 'function') {
+                window.switchView('view-home');
+            }
+            isAuthRouting = false;
+        } else {
+            const activeView = document.querySelector('.app-view.active-view');
+            const onAuthView = activeView && (activeView.id === 'view-login' || activeView.id === 'view-signup');
+            isAuthRouting = true;
+            if (!onAuthView && typeof window.switchView === 'function') {
+                window.switchView('view-login');
+            } else {
+                const bottomNav = document.querySelector('.bottom-nav');
+                if (bottomNav) bottomNav.style.display = 'none';
+            }
+            isAuthRouting = false;
+        }
+
+        client.auth.onAuthStateChange(async (event, session) => {
+            currentSession = session || null;
+
+            if (currentSession && currentSession.user) {
+                if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+                    await loadCurrentUserProfile(currentSession.user);
+                }
+                const activeViewNow = document.querySelector('.app-view.active-view');
+                if (activeViewNow && (activeViewNow.id === 'view-login' || activeViewNow.id === 'view-signup')) {
+                    isAuthRouting = true;
+                    if (typeof window.switchView === 'function') {
+                        window.switchView('view-home');
+                    }
+                    isAuthRouting = false;
+                }
+            } else if (event === 'SIGNED_OUT') {
+                currentProfile = null;
+				applyProfileToUI(null);
+				resetAuthForms();
+
+				const activeViewNow = document.querySelector('.app-view.active-view');
+				if (!activeViewNow || activeViewNow.id !== 'view-login') {
+                isAuthRouting = true;
+                if (typeof window.switchView === 'function') {
+                    window.switchView('view-login');
+                }
+                isAuthRouting = false;
+				}
+            }
+        });
+    } catch (err) {
+        console.error('Auth session initialization failed:', err);
+    }
+}
+
+/**
+ * Safe sign out helper (can be called from the logout button or console)
+ */
+window.signOutUser = async function() {
+    if (isSigningOut) return;
+    isSigningOut = true;
+
+    const logoutBtn = document.getElementById('btn-sign-out');
+    setButtonLoading(logoutBtn, true, 'جارٍ تسجيل الخروج...');
+
+    const client = initSupabaseClient();
+
+    try {
+        if (client) {
+            const { error } = await client.auth.signOut();
+            if (error) {
+                console.error('Supabase signOut error:', error);
+            }
+        }
+    } catch (err) {
+        console.error('Unexpected sign out error:', err);
+    } finally {
+		// Always clear local auth/profile state, form inputs, and return to login view
+        currentSession = null;
+        currentProfile = null;
+        applyProfileToUI(null);
+		resetAuthForms();
+
+        setButtonLoading(logoutBtn, false);
+        isSigningOut = false;
+
+        isAuthRouting = true;
+        if (typeof window.switchView === 'function') {
+            window.switchView('view-login');
+        }
+        isAuthRouting = false;
+    }
+};
+
+/**
+ * Bind #btn-sign-out click listener
+ */
+function initSignOutHandler() {
+    const signOutBtn = document.getElementById('btn-sign-out');
+    if (!signOutBtn) return;
+
+    signOutBtn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        await window.signOutUser();
+    });
+}
+
+/**
  * Single-Page Application (SPA) View Switcher
  */
 function initViewSwitching() {
@@ -54,6 +401,12 @@ function initViewSwitching() {
 
     // Function to switch view by target ID
     window.switchView = function(targetViewId) {
+        // Prevent unauthenticated users from entering protected views via inline onclick handlers
+        const isAuthTarget = targetViewId === 'view-login' || targetViewId === 'view-signup';
+        if (!isAuthTarget && !isAuthRouting && supabaseClient && !currentSession) {
+            targetViewId = 'view-login';
+        }
+
         views.forEach(view => {
             if (view.id === targetViewId) {
                 view.classList.add('active-view');
@@ -86,6 +439,11 @@ function initViewSwitching() {
                 if (indicator) indicator.remove();
             }
         });
+
+        // Refresh profile data when opening Account view
+        if (targetViewId === 'view-account' && currentSession && currentSession.user) {
+            loadCurrentUserProfile(currentSession.user);
+        }
 
         // Re-render Leaflet Map size when switching to map view
         if (targetViewId === 'view-map' && mapInstance) {
@@ -241,13 +599,58 @@ function initLoginHandlers() {
         });
     }
 
-    // Handle Login Submit to transition to Home View
-    const loginForm = document.querySelector('#view-login form');
+    // Handle Login Submit via Supabase Auth
+    const loginForm = document.getElementById('login-form') || document.querySelector('#view-login form');
+    const emailInput = document.getElementById('login-email') || document.querySelector('#view-login input[type="email"], #view-login input[type="text"]');
+    const submitBtn = document.getElementById('btn-login-submit') || (loginForm ? loginForm.querySelector('button[type="submit"]') : null);
+
     if (loginForm) {
-        loginForm.addEventListener('submit', (e) => {
+        loginForm.addEventListener('submit', async (e) => {
             e.preventDefault();
+            setAuthFeedback('login-feedback', '');
+
+            const email = emailInput ? emailInput.value.trim() : '';
+            const password = passwordField ? passwordField.value : '';
+
+            if (!email || !password) {
+                setAuthFeedback('login-feedback', 'يرجى إدخال البريد الإلكتروني وكلمة المرور.');
+                return;
+            }
+
+            const client = initSupabaseClient();
+            if (!client) {
+                setAuthFeedback('login-feedback', 'إعدادات Supabase غير مكتملة بعد.');
+                return;
+            }
+
+            setButtonLoading(submitBtn, true, 'جارٍ تسجيل الدخول...');
+
+            try {
+                const { data, error } = await client.auth.signInWithPassword({
+                    email,
+                    password
+                });
+
+                if (error) {
+                    setAuthFeedback('login-feedback', getFriendlyAuthError(error, 'تعذر تسجيل الدخول.'));
+                    return;
+                }
+
+                currentSession = data.session || null;
+                if (data.user) {
+                    await loadCurrentUserProfile(data.user);
+                }
+
+                isAuthRouting = true;
             if (typeof window.switchView === 'function') {
                 window.switchView('view-home');
+            }
+                isAuthRouting = false;
+            } catch (err) {
+                console.error('Login error:', err);
+                setAuthFeedback('login-feedback', 'حدث خطأ أثناء الاتصال بالخادم.');
+            } finally {
+                setButtonLoading(submitBtn, false);
             }
         });
     }
@@ -257,9 +660,12 @@ function initLoginHandlers() {
     if (linkToSignUp) {
         linkToSignUp.addEventListener('click', (e) => {
             e.preventDefault();
+            setAuthFeedback('login-feedback', '');
+            isAuthRouting = true;
             if (typeof window.switchView === 'function') {
                 window.switchView('view-signup');
             }
+            isAuthRouting = false;
         });
     }
 }
@@ -273,9 +679,12 @@ function initSignUpHandlers() {
     if (linkToLogin) {
         linkToLogin.addEventListener('click', (e) => {
             e.preventDefault();
+            setAuthFeedback('signup-feedback', '');
+            isAuthRouting = true;
             if (typeof window.switchView === 'function') {
                 window.switchView('view-login');
             }
+            isAuthRouting = false;
         });
     }
 
@@ -293,26 +702,91 @@ function initSignUpHandlers() {
         });
     }
 
-    // Sign Up primary CTA button -> Home View
+    const fullNameInput = document.getElementById('fullName');
+    const emailInput = document.getElementById('contactInfo');
     const signupSubmitBtn = document.getElementById('btn-signup-submit');
-    if (signupSubmitBtn) {
-        signupSubmitBtn.addEventListener('click', (e) => {
-            e.preventDefault();
+    const signupForm = document.getElementById('signup-form') || document.querySelector('#view-signup form');
+    let isSigningUp = false;
+
+    async function performSignUp(e) {
+        if (e) e.preventDefault();
+        if (isSigningUp) return;
+
+        setAuthFeedback('signup-feedback', '');
+
+        const fullName = fullNameInput ? fullNameInput.value.trim() : '';
+        const email = emailInput ? emailInput.value.trim() : '';
+        const password = signupPasswordField ? signupPasswordField.value : '';
+
+        if (!fullName) {
+            setAuthFeedback('signup-feedback', 'يرجى إدخال الاسم الكامل.');
+            return;
+        }
+        if (!email) {
+            setAuthFeedback('signup-feedback', 'يرجى إدخال البريد الإلكتروني.');
+            return;
+        }
+        if (!password || password.length < 6) {
+            setAuthFeedback('signup-feedback', 'يرجى إدخال كلمة مرور لا تقل عن 6 أحرف.');
+            return;
+        }
+
+        const client = initSupabaseClient();
+        if (!client) {
+            setAuthFeedback('signup-feedback', 'إعدادات Supabase غير مكتملة بعد.');
+            return;
+        }
+
+        isSigningUp = true;
+        setButtonLoading(signupSubmitBtn, true, 'جارٍ إنشاء الحساب...');
+
+        try {
+            const { data, error } = await client.auth.signUp({
+                email,
+                password,
+                options: {
+                    data: {
+                        full_name: fullName
+                    }
+                }
+            });
+
+            if (error) {
+                setAuthFeedback('signup-feedback', getFriendlyAuthError(error, 'تعذر إنشاء الحساب.'));
+                return;
+            }
+
+            // If email confirmation is disabled, Supabase returns an active session right away
+            if (data && data.session && data.user) {
+                currentSession = data.session;
+                await loadCurrentUserProfile(data.user, fullName);
+                isAuthRouting = true;
             if (typeof window.switchView === 'function') {
                 window.switchView('view-home');
             }
-        });
+                isAuthRouting = false;
+            } else {
+                setAuthFeedback(
+                    'signup-feedback',
+                    'تم إنشاء الحساب بنجاح! يرجى تأكيد بريدك الإلكتروني ثم تسجيل الدخول.',
+                    'success'
+                );
+    }
+        } catch (err) {
+            console.error('Sign up error:', err);
+            setAuthFeedback('signup-feedback', 'حدث خطأ أثناء إنشاء الحساب.');
+        } finally {
+            isSigningUp = false;
+            setButtonLoading(signupSubmitBtn, false);
+        }
     }
 
-    // Handle form submission via Enter key inside Sign Up form
-    const signupForm = document.querySelector('#view-signup form');
+    if (signupSubmitBtn) {
+        signupSubmitBtn.addEventListener('click', performSignUp);
+    }
+
     if (signupForm) {
-        signupForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            if (typeof window.switchView === 'function') {
-                window.switchView('view-home');
-            }
-        });
+        signupForm.addEventListener('submit', performSignUp);
     }
 }
 

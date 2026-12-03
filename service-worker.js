@@ -1,4 +1,4 @@
-const CACHE_NAME = 'Nafs Hay V4';
+const CACHE_NAME = 'Nafs Hay V5';
 const ASSETS = [
 	'./',
 	'./index.html',
