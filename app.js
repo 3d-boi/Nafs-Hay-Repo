@@ -47,6 +47,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     registerServiceWorker(); // <-- PWA Service Worker Registration
     initLoginHandlers();     // <-- Login Form & Password Toggle Handlers
     initSignUpHandlers();    // <-- Sign Up Form & Password Toggle Handlers
+    initGoogleAuthHandlers();
     initSignOutHandler();    // <-- Sign Out Button Handler
     await initAuthSession(); // <-- Supabase Session Check & Auth State Sync
 });
@@ -790,6 +791,60 @@ function initSignUpHandlers() {
     }
 }
 
+
+async function handleGoogleAuth(buttonEl, feedbackId) {
+	if (!buttonEl) return;
+	setAuthFeedback(feedbackId, '');
+
+	const client = initSupabaseClient();
+	if (!client) {
+		setAuthFeedback(feedbackId, 'إعدادات Supabase غير مكتملة بعد.');
+		return;
+	}
+
+	// Uses current directory URL (works cleanly for local servers and GitHub Pages subpaths)
+	const redirectTo = new URL('./', window.location.href).href;
+
+	setButtonLoading(buttonEl, true, 'جارٍ التحويل إلى Google...');
+
+	try {
+		const { error } = await client.auth.signInWithOAuth({
+			provider: 'google',
+			options: {
+				redirectTo
+			}
+		});
+
+		if (error) {
+			setAuthFeedback(feedbackId, getFriendlyAuthError(error, 'تعذر تسجيل الدخول عبر Google.'));
+			setButtonLoading(buttonEl, false);
+		}
+		// On success, the browser navigates away to Google OAuth; no need to re-enable immediately.
+	} catch (err) {
+		console.error('Google OAuth error:', err);
+		setAuthFeedback(feedbackId, 'حدث خطأ أثناء بدء تسجيل الدخول عبر Google.');
+		setButtonLoading(buttonEl, false);
+	}
+}
+
+function initGoogleAuthHandlers() {
+	const googleLoginBtn = document.getElementById('btn-google-login');
+	const googleSignupBtn = document.getElementById('btn-google-signup');
+
+	if (googleLoginBtn) {
+		googleLoginBtn.addEventListener('click', (e) => {
+			e.preventDefault();
+			handleGoogleAuth(googleLoginBtn, 'login-feedback');
+		});
+	}
+
+	if (googleSignupBtn) {
+		googleSignupBtn.addEventListener('click', (e) => {
+			e.preventDefault();
+			handleGoogleAuth(googleSignupBtn, 'signup-feedback');
+		});
+	}
+}
 /**
  * Register Service Worker for PWA Offline Support
  */
