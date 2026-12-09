@@ -1,12 +1,12 @@
-const CACHE_NAME = 'Nafs Hay V5';
+const CACHE_NAME = 'Nafs Hay V6';
 const ASSETS = [
 	'./',
 	'./index.html',
 	'./manifest.json',
 	'./icons/icon-512.png',
-  './icons/icon-192.png',
-  './styles.css',
-  './app.js'
+  	'./icons/icon-192.png',
+  	'./styles.css',
+  	'./app.js'
 	// Add your controller's main .js or .css filenames here if they are separate files
 ];
 

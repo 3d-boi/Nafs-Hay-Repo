@@ -13,6 +13,7 @@ let currentSession = null;
 let currentProfile = null;
 let isAuthRouting = false;
 let isSigningOut = false;
+let isPasswordRecovery = false;
 
 function initSupabaseClient() {
     if (!window.supabase || typeof window.supabase.createClient !== 'function') {
@@ -38,18 +39,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Hide bottom nav immediately on load if starting on an auth view
     const bottomNav = document.querySelector('.bottom-nav');
     const activeView = document.querySelector('.app-view.active-view');
-    if (bottomNav && activeView && (activeView.id === 'view-login' || activeView.id === 'view-signup')) {
+    if (
+        bottomNav &&
+        activeView &&
+        (activeView.id === 'view-login' ||
+            activeView.id === 'view-signup' ||
+            activeView.id === 'view-forgot-password' ||
+            activeView.id === 'view-reset-password')
+    ) {
         bottomNav.style.display = 'none';
     }
-    
+
     initViewSwitching();
     initLeafletMap();
-    registerServiceWorker(); // <-- PWA Service Worker Registration
-    initLoginHandlers();     // <-- Login Form & Password Toggle Handlers
-    initSignUpHandlers();    // <-- Sign Up Form & Password Toggle Handlers
+    registerServiceWorker();        // <-- PWA Service Worker Registration
+    initLoginHandlers();            // <-- Login Form & Password Toggle Handlers
+    initSignUpHandlers();           // <-- Sign Up Form & Password Toggle Handlers
     initGoogleAuthHandlers();
-    initSignOutHandler();    // <-- Sign Out Button Handler
-    await initAuthSession(); // <-- Supabase Session Check & Auth State Sync
+    initPasswordResetHandlers();    // <-- Forgot & Reset Password Handlers
+    initSignOutHandler();           // <-- Sign Out Button Handler
+    await initAuthSession();        // <-- Supabase Session Check & Auth State Sync
 });
 
 // Global reference for Leaflet map
@@ -91,7 +100,7 @@ function setAuthFeedback(elementId, message, type = 'error') {
 }
 
 /**
- * Helper: Clear login and sign-up form inputs, feedback, and password visibility states
+ * Helper: Clear auth form inputs, feedback, and password visibility states
  */
 function resetAuthForms() {
 	const loginForm = document.getElementById('login-form') || document.querySelector('#view-login form');
@@ -132,8 +141,45 @@ function resetAuthForms() {
 	if (signupEyeIcon) signupEyeIcon.textContent = 'visibility';
 	if (toggleSignupBtn) toggleSignupBtn.setAttribute('aria-label', 'إظهار كلمة المرور');
 
+	const forgotForm = document.getElementById('forgot-password-form');
+	if (forgotForm && typeof forgotForm.reset === 'function') {
+		forgotForm.reset();
+	}
+	const forgotEmailInput = document.getElementById('forgot-email');
+	if (forgotEmailInput) forgotEmailInput.value = '';
+	if (typeof window.resetForgotPasswordView === 'function') {
+		window.resetForgotPasswordView();
+	}
+
+	const resetForm = document.getElementById('reset-password-form');
+	if (resetForm && typeof resetForm.reset === 'function') {
+		resetForm.reset();
+	}
+	const newPasswordInput = document.getElementById('new-password-field');
+	const confirmPasswordInput = document.getElementById('confirm-password-field');
+	const newEyeIcon = document.getElementById('new-password-eye-icon');
+	const confirmEyeIcon = document.getElementById('confirm-password-eye-icon');
+	const toggleNewBtn = document.getElementById('toggle-new-password');
+	const toggleConfirmBtn = document.getElementById('toggle-confirm-password');
+
+	if (newPasswordInput) {
+		newPasswordInput.value = '';
+		newPasswordInput.type = 'password';
+	}
+	if (confirmPasswordInput) {
+		confirmPasswordInput.value = '';
+		confirmPasswordInput.type = 'password';
+	}
+	if (newEyeIcon) newEyeIcon.textContent = 'visibility';
+	if (confirmEyeIcon) confirmEyeIcon.textContent = 'visibility';
+	if (toggleNewBtn) toggleNewBtn.setAttribute('aria-label', 'إظهار كلمة المرور');
+	if (toggleConfirmBtn) toggleConfirmBtn.setAttribute('aria-label', 'إظهار تأكيد كلمة المرور');
+
 	setAuthFeedback('login-feedback', '');
 	setAuthFeedback('signup-feedback', '');
+	setAuthFeedback('forgot-feedback', '');
+	setAuthFeedback('forgot-confirm-feedback', '');
+	setAuthFeedback('reset-password-feedback', '');
 }
 
 /**
@@ -269,6 +315,12 @@ async function initAuthSession() {
     if (!client) return;
 
     try {
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const queryParams = new URLSearchParams(window.location.search);
+        if (hashParams.get('type') === 'recovery' || queryParams.get('type') === 'recovery') {
+            isPasswordRecovery = true;
+        }
+
         const { data, error } = await client.auth.getSession();
         if (error) {
             console.error('Error getting session:', error);
@@ -277,15 +329,28 @@ async function initAuthSession() {
         currentSession = data && data.session ? data.session : null;
 
         if (currentSession && currentSession.user) {
-            await loadCurrentUserProfile(currentSession.user);
-            isAuthRouting = true;
-            if (typeof window.switchView === 'function') {
-                window.switchView('view-home');
+            if (isPasswordRecovery) {
+                isAuthRouting = true;
+                if (typeof window.switchView === 'function') {
+                    window.switchView('view-reset-password');
+                }
+                isAuthRouting = false;
+            } else {
+                await loadCurrentUserProfile(currentSession.user);
+                isAuthRouting = true;
+                if (typeof window.switchView === 'function') {
+                    window.switchView('view-home');
+                }
+                isAuthRouting = false;
             }
-            isAuthRouting = false;
         } else {
             const activeView = document.querySelector('.app-view.active-view');
-            const onAuthView = activeView && (activeView.id === 'view-login' || activeView.id === 'view-signup');
+            const onAuthView =
+                activeView &&
+                (activeView.id === 'view-login' ||
+                    activeView.id === 'view-signup' ||
+                    activeView.id === 'view-forgot-password' ||
+                    activeView.id === 'view-reset-password');
             isAuthRouting = true;
             if (!onAuthView && typeof window.switchView === 'function') {
                 window.switchView('view-login');
@@ -299,12 +364,39 @@ async function initAuthSession() {
         client.auth.onAuthStateChange(async (event, session) => {
             currentSession = session || null;
 
+            if (event === 'PASSWORD_RECOVERY') {
+                isPasswordRecovery = true;
+                isAuthRouting = true;
+                if (typeof window.switchView === 'function') {
+                    window.switchView('view-reset-password');
+                }
+                isAuthRouting = false;
+                return;
+            }
+
             if (currentSession && currentSession.user) {
+                if (isPasswordRecovery) {
+                    const activeViewNow = document.querySelector('.app-view.active-view');
+                    if (!activeViewNow || activeViewNow.id !== 'view-reset-password') {
+                        isAuthRouting = true;
+                        if (typeof window.switchView === 'function') {
+                            window.switchView('view-reset-password');
+                        }
+                        isAuthRouting = false;
+                    }
+                    return;
+                }
+
                 if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
                     await loadCurrentUserProfile(currentSession.user);
                 }
                 const activeViewNow = document.querySelector('.app-view.active-view');
-                if (activeViewNow && (activeViewNow.id === 'view-login' || activeViewNow.id === 'view-signup')) {
+                if (
+                    activeViewNow &&
+                    (activeViewNow.id === 'view-login' ||
+                        activeViewNow.id === 'view-signup' ||
+                        activeViewNow.id === 'view-forgot-password')
+                ) {
                     isAuthRouting = true;
                     if (typeof window.switchView === 'function') {
                         window.switchView('view-home');
@@ -312,18 +404,19 @@ async function initAuthSession() {
                     isAuthRouting = false;
                 }
             } else if (event === 'SIGNED_OUT') {
+                isPasswordRecovery = false;
                 currentProfile = null;
-				applyProfileToUI(null);
-				resetAuthForms();
+                applyProfileToUI(null);
+                resetAuthForms();
 
-				const activeViewNow = document.querySelector('.app-view.active-view');
-				if (!activeViewNow || activeViewNow.id !== 'view-login') {
-                isAuthRouting = true;
-                if (typeof window.switchView === 'function') {
-                    window.switchView('view-login');
+                const activeViewNow = document.querySelector('.app-view.active-view');
+                if (!activeViewNow || activeViewNow.id !== 'view-login') {
+                    isAuthRouting = true;
+                    if (typeof window.switchView === 'function') {
+                        window.switchView('view-login');
+                    }
+                    isAuthRouting = false;
                 }
-                isAuthRouting = false;
-				}
             }
         });
     } catch (err) {
@@ -353,11 +446,12 @@ window.signOutUser = async function() {
     } catch (err) {
         console.error('Unexpected sign out error:', err);
     } finally {
-		// Always clear local auth/profile state, form inputs, and return to login view
+        // Always clear local auth/profile state, form inputs, and return to login view
+        isPasswordRecovery = false;
         currentSession = null;
         currentProfile = null;
         applyProfileToUI(null);
-		resetAuthForms();
+        resetAuthForms();
 
         setButtonLoading(logoutBtn, false);
         isSigningOut = false;
@@ -389,7 +483,7 @@ function initSignOutHandler() {
 function initViewSwitching() {
     const navItems = document.querySelectorAll('.bottom-nav .nav-item[data-target]');
     const views = document.querySelectorAll('.app-view');
-    const bottomNav = document.querySelector('.bottom-nav'); // <-- Reference the bottom nav
+    const bottomNav = document.querySelector('.bottom-nav');
     const backToHomeBtn = document.getElementById('btn-map-back');
     const reportBackBtn = document.getElementById('btn-report-back');
     const communityBackBtn = document.getElementById('btn-community-back');
@@ -403,9 +497,18 @@ function initViewSwitching() {
     // Function to switch view by target ID
     window.switchView = function(targetViewId) {
         // Prevent unauthenticated users from entering protected views via inline onclick handlers
-        const isAuthTarget = targetViewId === 'view-login' || targetViewId === 'view-signup';
+        const isAuthTarget =
+            targetViewId === 'view-login' ||
+            targetViewId === 'view-signup' ||
+            targetViewId === 'view-forgot-password' ||
+            targetViewId === 'view-reset-password';
+
         if (!isAuthTarget && !isAuthRouting && supabaseClient && !currentSession) {
             targetViewId = 'view-login';
+        }
+
+        if (targetViewId === 'view-forgot-password' && typeof window.resetForgotPasswordView === 'function') {
+            window.resetForgotPasswordView();
         }
 
         views.forEach(view => {
@@ -416,9 +519,14 @@ function initViewSwitching() {
             }
         });
 
-        // Hide bottom nav on auth screens (Login & Sign Up), show on others
+        // Hide bottom nav on auth screens, show on others
         if (bottomNav) {
-            if (targetViewId === 'view-login' || targetViewId === 'view-signup') {
+            if (
+                targetViewId === 'view-login' ||
+                targetViewId === 'view-signup' ||
+                targetViewId === 'view-forgot-password' ||
+                targetViewId === 'view-reset-password'
+            ) {
                 bottomNav.style.display = 'none';
             } else {
                 bottomNav.style.display = 'flex';
@@ -643,9 +751,9 @@ function initLoginHandlers() {
                 }
 
                 isAuthRouting = true;
-            if (typeof window.switchView === 'function') {
-                window.switchView('view-home');
-            }
+                if (typeof window.switchView === 'function') {
+                    window.switchView('view-home');
+                }
                 isAuthRouting = false;
             } catch (err) {
                 console.error('Login error:', err);
@@ -653,6 +761,24 @@ function initLoginHandlers() {
             } finally {
                 setButtonLoading(submitBtn, false);
             }
+        });
+    }
+
+    // Link from Login view -> Forgot Password view
+    const linkToForgotPassword = document.querySelector('#view-login .auth-forgot-link');
+    if (linkToForgotPassword) {
+        linkToForgotPassword.addEventListener('click', (e) => {
+            e.preventDefault();
+            setAuthFeedback('login-feedback', '');
+            const forgotEmail = document.getElementById('forgot-email');
+            if (emailInput && forgotEmail && emailInput.value.trim()) {
+                forgotEmail.value = emailInput.value.trim();
+            }
+            isAuthRouting = true;
+            if (typeof window.switchView === 'function') {
+                window.switchView('view-forgot-password');
+            }
+            isAuthRouting = false;
         });
     }
 
@@ -762,9 +888,9 @@ function initSignUpHandlers() {
                 currentSession = data.session;
                 await loadCurrentUserProfile(data.user, fullName);
                 isAuthRouting = true;
-            if (typeof window.switchView === 'function') {
-                window.switchView('view-home');
-            }
+                if (typeof window.switchView === 'function') {
+                    window.switchView('view-home');
+                }
                 isAuthRouting = false;
             } else {
                 setAuthFeedback(
@@ -772,7 +898,7 @@ function initSignUpHandlers() {
                     'تم إنشاء الحساب بنجاح! يرجى تأكيد بريدك الإلكتروني ثم تسجيل الدخول.',
                     'success'
                 );
-    }
+            }
         } catch (err) {
             console.error('Sign up error:', err);
             setAuthFeedback('signup-feedback', 'حدث خطأ أثناء إنشاء الحساب.');
@@ -791,6 +917,224 @@ function initSignUpHandlers() {
     }
 }
 
+/**
+ * Forgot Password & Reset Password Handlers
+ */
+function initPasswordResetHandlers() {
+    const forgotForm = document.getElementById('forgot-password-form');
+    const forgotEmailInput = document.getElementById('forgot-email');
+    const sendResetBtn = document.getElementById('btn-send-reset-email');
+    const forgotFormCard = document.getElementById('forgot-password-form-card');
+    const forgotConfirmCard = document.getElementById('forgot-password-confirmation');
+    const forgotSentEmailEl = document.getElementById('forgot-sent-email');
+    const resendBtn = document.getElementById('btn-resend-reset-email');
+    const backToLoginFromConfirmBtn = document.getElementById('btn-back-to-login-from-confirm');
+    const linkForgotToLogin = document.getElementById('link-forgot-to-login');
+
+    const resetForm = document.getElementById('reset-password-form');
+    const newPasswordInput = document.getElementById('new-password-field');
+    const confirmPasswordInput = document.getElementById('confirm-password-field');
+    const saveNewPasswordBtn = document.getElementById('btn-save-new-password');
+    const linkResetToLogin = document.getElementById('link-reset-to-login');
+
+    const toggleNewBtn = document.getElementById('toggle-new-password');
+    const newEyeIcon = document.getElementById('new-password-eye-icon');
+    const toggleConfirmBtn = document.getElementById('toggle-confirm-password');
+    const confirmEyeIcon = document.getElementById('confirm-password-eye-icon');
+
+    let lastRequestedEmail = '';
+    let isSendingReset = false;
+    let isUpdatingPassword = false;
+
+    function bindPasswordToggle(btn, input, icon, showLabel) {
+        if (!btn || !input || !icon) return;
+        btn.addEventListener('click', () => {
+            const isPassword = input.type === 'password';
+            input.type = isPassword ? 'text' : 'password';
+            icon.textContent = isPassword ? 'visibility_off' : 'visibility';
+            btn.setAttribute('aria-label', isPassword ? 'إخفاء كلمة المرور' : showLabel);
+        });
+    }
+
+    bindPasswordToggle(toggleNewBtn, newPasswordInput, newEyeIcon, 'إظهار كلمة المرور');
+    bindPasswordToggle(toggleConfirmBtn, confirmPasswordInput, confirmEyeIcon, 'إظهار تأكيد كلمة المرور');
+
+    window.resetForgotPasswordView = function() {
+        if (forgotFormCard) forgotFormCard.style.display = '';
+        if (forgotConfirmCard) forgotConfirmCard.style.display = 'none';
+        setAuthFeedback('forgot-feedback', '');
+        setAuthFeedback('forgot-confirm-feedback', '');
+    };
+
+    function goToLoginView() {
+        isPasswordRecovery = false;
+        setAuthFeedback('forgot-feedback', '');
+        setAuthFeedback('forgot-confirm-feedback', '');
+        setAuthFeedback('reset-password-feedback', '');
+        isAuthRouting = true;
+        if (typeof window.switchView === 'function') {
+            window.switchView('view-login');
+        }
+        isAuthRouting = false;
+    }
+
+    async function sendResetLink(email, triggerBtn, feedbackId, showConfirmationOnSuccess) {
+        if (isSendingReset) return;
+        setAuthFeedback(feedbackId, '');
+
+        const trimmedEmail = (email || '').trim();
+        if (!trimmedEmail) {
+            setAuthFeedback(feedbackId, 'يرجى إدخال البريد الإلكتروني.');
+            return;
+        }
+
+        const client = initSupabaseClient();
+        if (!client) {
+            setAuthFeedback(feedbackId, 'إعدادات Supabase غير مكتملة بعد.');
+            return;
+        }
+
+        isSendingReset = true;
+        setButtonLoading(triggerBtn, true, 'جارٍ الإرسال...');
+
+        try {
+            const redirectTo = new URL('./', window.location.href).href;
+            const { error } = await client.auth.resetPasswordForEmail(trimmedEmail, {
+                redirectTo
+            });
+
+            if (error) {
+                setAuthFeedback(feedbackId, getFriendlyAuthError(error, 'تعذر إرسال رابط الاستعادة.'));
+                return;
+            }
+
+            lastRequestedEmail = trimmedEmail;
+
+            if (showConfirmationOnSuccess) {
+                if (forgotSentEmailEl) forgotSentEmailEl.textContent = trimmedEmail;
+                if (forgotFormCard) forgotFormCard.style.display = 'none';
+                if (forgotConfirmCard) forgotConfirmCard.style.display = 'flex';
+            } else {
+                setAuthFeedback(feedbackId, 'تمت إعادة إرسال الرابط إلى بريدك الإلكتروني.', 'success');
+            }
+        } catch (err) {
+            console.error('Reset password email error:', err);
+            setAuthFeedback(feedbackId, 'حدث خطأ أثناء إرسال رابط الاستعادة.');
+        } finally {
+            isSendingReset = false;
+            setButtonLoading(triggerBtn, false);
+        }
+    }
+
+    if (forgotForm) {
+        forgotForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const email = forgotEmailInput ? forgotEmailInput.value : '';
+            await sendResetLink(email, sendResetBtn, 'forgot-feedback', true);
+        });
+    }
+
+    if (resendBtn) {
+        resendBtn.addEventListener('click', async (e) => {
+            e.preventDefault();
+            const email = lastRequestedEmail || (forgotEmailInput ? forgotEmailInput.value : '');
+            await sendResetLink(email, resendBtn, 'forgot-confirm-feedback', false);
+        });
+    }
+
+    if (backToLoginFromConfirmBtn) {
+        backToLoginFromConfirmBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            goToLoginView();
+        });
+    }
+
+    if (linkForgotToLogin) {
+        linkForgotToLogin.addEventListener('click', (e) => {
+            e.preventDefault();
+            goToLoginView();
+        });
+    }
+
+    if (linkResetToLogin) {
+        linkResetToLogin.addEventListener('click', (e) => {
+            e.preventDefault();
+            goToLoginView();
+        });
+    }
+
+    if (resetForm) {
+        resetForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (isUpdatingPassword) return;
+            setAuthFeedback('reset-password-feedback', '');
+
+            const newPassword = newPasswordInput ? newPasswordInput.value : '';
+            const confirmPassword = confirmPasswordInput ? confirmPasswordInput.value : '';
+
+            if (!newPassword || newPassword.length < 6) {
+                setAuthFeedback('reset-password-feedback', 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+                return;
+            }
+
+            if (newPassword !== confirmPassword) {
+                setAuthFeedback('reset-password-feedback', 'كلمتا المرور غير متطابقتين.');
+                return;
+            }
+
+            const client = initSupabaseClient();
+            if (!client) {
+                setAuthFeedback('reset-password-feedback', 'إعدادات Supabase غير مكتملة بعد.');
+                return;
+            }
+
+            isUpdatingPassword = true;
+            setButtonLoading(saveNewPasswordBtn, true, 'جارٍ الحفظ...');
+
+            try {
+                const { data, error } = await client.auth.updateUser({
+                    password: newPassword
+                });
+
+                if (error) {
+                    setAuthFeedback('reset-password-feedback', getFriendlyAuthError(error, 'تعذر تحديث كلمة المرور.'));
+                    return;
+                }
+
+                isPasswordRecovery = false;
+                if (newPasswordInput) {
+                    newPasswordInput.value = '';
+                    newPasswordInput.type = 'password';
+                }
+                if (confirmPasswordInput) {
+                    confirmPasswordInput.value = '';
+                    confirmPasswordInput.type = 'password';
+                }
+                if (newEyeIcon) newEyeIcon.textContent = 'visibility';
+                if (confirmEyeIcon) confirmEyeIcon.textContent = 'visibility';
+                if (toggleNewBtn) toggleNewBtn.setAttribute('aria-label', 'إظهار كلمة المرور');
+                if (toggleConfirmBtn) toggleConfirmBtn.setAttribute('aria-label', 'إظهار تأكيد كلمة المرور');
+
+                const updatedUser = (data && data.user) || (currentSession && currentSession.user);
+                if (updatedUser) {
+                    await loadCurrentUserProfile(updatedUser);
+                }
+
+                isAuthRouting = true;
+                if (typeof window.switchView === 'function') {
+                    window.switchView('view-home');
+                }
+                isAuthRouting = false;
+            } catch (err) {
+                console.error('Update password error:', err);
+                setAuthFeedback('reset-password-feedback', 'حدث خطأ أثناء حفظ كلمة المرور الجديدة.');
+            } finally {
+                isUpdatingPassword = false;
+                setButtonLoading(saveNewPasswordBtn, false);
+            }
+        });
+    }
+}
 
 async function handleGoogleAuth(buttonEl, feedbackId) {
 	if (!buttonEl) return;
@@ -845,6 +1189,7 @@ function initGoogleAuthHandlers() {
 		});
 	}
 }
+
 /**
  * Register Service Worker for PWA Offline Support
  */

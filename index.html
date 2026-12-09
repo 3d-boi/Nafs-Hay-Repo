@@ -1207,6 +1207,162 @@
             </main>
         </div>
         <!-- ===================================================================
+             SCREEN 7B: FORGOT PASSWORD VIEW (#view-forgot-password)
+             =================================================================== -->
+        <div id="view-forgot-password" class="app-view">
+            <!-- Top Decorative Eco Ambient Glow -->
+            <div class="auth-glow-1"></div>
+            <div class="auth-glow-2"></div>
+
+            <!-- Main Content Canvas -->
+            <main class="auth-main-canvas no-scrollbar">
+                <div>
+                    <!-- Eco Emblem & Header Section -->
+                    <div class="auth-greeting-box">
+                        <div class="auth-emblem-wrap">
+                            <div class="auth-emblem-outer">
+                                <div class="auth-emblem-inner">
+                                    <span class="material-symbols-outlined auth-emblem-icon">lock_reset</span>
+                                </div>
+                            </div>
+                        </div>
+                        <h1 class="auth-main-title">استعادة كلمة المرور</h1>
+                        <p class="auth-subtitle">أدخل بريدك الإلكتروني المسجل وسنرسل لك رابطاً لإعادة تعيين كلمة المرور.</p>
+                    </div>
+
+                    <!-- Request Reset Form Card -->
+                    <div class="auth-card" id="forgot-password-form-card">
+                        <form class="auth-form-stack" id="forgot-password-form">
+                            <div class="auth-field-group">
+                                <label class="auth-field-label" for="forgot-email">البريد الإلكتروني</label>
+                                <div class="auth-input-wrap">
+                                    <span class="material-symbols-outlined auth-input-icon">mail</span>
+                                    <input class="auth-input-field" id="forgot-email" placeholder="name@example.com" type="email" autocomplete="email" required />
+                                </div>
+                            </div>
+
+                            <div id="forgot-feedback" class="auth-feedback" role="alert" aria-live="polite"></div>
+
+                            <button class="auth-submit-btn" id="btn-send-reset-email" type="submit">
+                                <span>إرسال رابط الاستعادة</span>
+                                <span class="material-symbols-outlined auth-action-icon">send</span>
+                            </button>
+                        </form>
+                    </div>
+
+                    <!-- Inbox Confirmation Card (shown after submitting email) -->
+                    <div class="auth-card auth-confirmation-card" id="forgot-password-confirmation" style="display: none;">
+                        <div class="auth-confirm-icon-wrap">
+                            <span class="material-symbols-outlined auth-confirm-icon">mark_email_read</span>
+                        </div>
+                        <h2 class="auth-confirm-title">تم إرسال الرابط إلى بريدك</h2>
+                        <p class="auth-confirm-desc">
+                            يرجى التوجه إلى صندوق الوارد في بريدك الإلكتروني
+                            <strong class="auth-confirm-email" id="forgot-sent-email"></strong>
+                            والضغط على رابط إعادة التعيين (وتحقق من مجلد الرسائل غير المرغوب فيها إذا لم يظهر).
+                        </p>
+
+                        <div id="forgot-confirm-feedback" class="auth-feedback" role="alert" aria-live="polite"></div>
+
+                        <div class="auth-confirm-actions">
+                            <button class="auth-secondary-btn" id="btn-resend-reset-email" type="button">
+                                <span class="material-symbols-outlined auth-action-icon">refresh</span>
+                                <span>إعادة إرسال الرابط</span>
+                            </button>
+                            <button class="auth-submit-btn" id="btn-back-to-login-from-confirm" type="button">
+                                <span>العودة إلى تسجيل الدخول</span>
+                                <span class="material-symbols-outlined auth-action-icon">arrow_back</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Screen Footer -->
+                <footer class="auth-footer">
+                    <p class="auth-footer-text">
+                        تذكرت كلمة المرور؟
+                        <a class="auth-inline-link" href="#" id="link-forgot-to-login">تسجيل الدخول</a>
+                    </p>
+                    <div class="auth-motto-row">
+                        <span class="material-symbols-outlined auth-motto-icon">park</span>
+                        <span class="auth-motto-text">معاً نحو مدن أكثر استدامة واخضراراً</span>
+                    </div>
+                </footer>
+            </main>
+        </div>
+
+        <!-- ===================================================================
+             SCREEN 7C: RESET / NEW PASSWORD VIEW (#view-reset-password)
+             =================================================================== -->
+        <div id="view-reset-password" class="app-view">
+            <!-- Top Decorative Eco Ambient Glow -->
+            <div class="auth-glow-1"></div>
+            <div class="auth-glow-2"></div>
+
+            <!-- Main Content Canvas -->
+            <main class="auth-main-canvas no-scrollbar">
+                <div>
+                    <!-- Eco Emblem & Header Section -->
+                    <div class="auth-greeting-box">
+                        <div class="auth-emblem-wrap">
+                            <div class="auth-emblem-outer">
+                                <div class="auth-emblem-inner">
+                                    <span class="material-symbols-outlined auth-emblem-icon">key</span>
+                                </div>
+                            </div>
+                        </div>
+                        <h1 class="auth-main-title">تعيين كلمة مرور جديدة</h1>
+                        <p class="auth-subtitle">اختر كلمة مرور جديدة قوية لحسابك في نفس حي.</p>
+                    </div>
+
+                    <!-- New Password Form Card -->
+                    <div class="auth-card">
+                        <form class="auth-form-stack" id="reset-password-form">
+                            <div class="auth-field-group">
+                                <label class="auth-field-label" for="new-password-field">كلمة المرور الجديدة</label>
+                                <div class="auth-input-wrap">
+                                    <span class="material-symbols-outlined auth-input-icon">lock</span>
+                                    <input class="auth-input-field auth-password-input" id="new-password-field" placeholder="••••••••" type="password" autocomplete="new-password" minlength="6" required />
+                                    <button aria-label="إظهار كلمة المرور" class="auth-eye-btn" id="toggle-new-password" type="button">
+                                        <span class="material-symbols-outlined auth-action-icon" id="new-password-eye-icon">visibility</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="auth-field-group">
+                                <label class="auth-field-label" for="confirm-password-field">تأكيد كلمة المرور الجديدة</label>
+                                <div class="auth-input-wrap">
+                                    <span class="material-symbols-outlined auth-input-icon">lock_reset</span>
+                                    <input class="auth-input-field auth-password-input" id="confirm-password-field" placeholder="••••••••" type="password" autocomplete="new-password" minlength="6" required />
+                                    <button aria-label="إظهار تأكيد كلمة المرور" class="auth-eye-btn" id="toggle-confirm-password" type="button">
+                                        <span class="material-symbols-outlined auth-action-icon" id="confirm-password-eye-icon">visibility</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div id="reset-password-feedback" class="auth-feedback" role="alert" aria-live="polite"></div>
+
+                            <button class="auth-submit-btn" id="btn-save-new-password" type="submit">
+                                <span>حفظ كلمة المرور الجديدة</span>
+                                <span class="material-symbols-outlined auth-action-icon">check</span>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Screen Footer -->
+                <footer class="auth-footer">
+                    <p class="auth-footer-text">
+                        <a class="auth-inline-link" href="#" id="link-reset-to-login">العودة إلى تسجيل الدخول</a>
+                    </p>
+                    <div class="auth-motto-row">
+                        <span class="material-symbols-outlined auth-motto-icon">park</span>
+                        <span class="auth-motto-text">معاً نحو مدن أكثر استدامة واخضراراً</span>
+                    </div>
+                </footer>
+            </main>
+        </div>
+        <!-- ===================================================================
             SCREEN 9: INITIATIVES & EVENTS LIST VIEW (#view-initiatives)
             =================================================================== -->
         <div id="view-initiatives" class="app-view">
