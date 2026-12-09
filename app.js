@@ -61,8 +61,109 @@ document.addEventListener('DOMContentLoaded', async () => {
     await initAuthSession();        // <-- Supabase Session Check & Auth State Sync
 });
 
-// Global reference for Leaflet map
+// Global reference for Leaflet map & user location layer
 let mapInstance = null;
+let userLocationMarker = null;
+let userAccuracyCircle = null;
+let lastKnownUserCoords = null;
+let isLocatingUser = false;
+
+function updateUserLocationMarker(lat, lng, accuracy = 0) {
+    if (!mapInstance || typeof L === 'undefined') return;
+
+    const latLng = [lat, lng];
+    lastKnownUserCoords = { lat, lng, accuracy };
+
+    if (!userLocationMarker) {
+        const userIcon = L.divIcon({
+            html: `
+                <div class="user-location-dot-wrap">
+                    <span class="user-location-pulse"></span>
+                    <span class="user-location-dot"></span>
+                </div>
+            `,
+            className: 'user-location-marker',
+            iconSize: [22, 22],
+            iconAnchor: [11, 11]
+        });
+
+        userLocationMarker = L.marker(latLng, {
+            icon: userIcon,
+            zIndexOffset: 500,
+            interactive: false
+        }).addTo(mapInstance);
+    } else {
+        userLocationMarker.setLatLng(latLng);
+    }
+
+    if (typeof accuracy === 'number' && accuracy > 0 && accuracy <= 500) {
+        if (!userAccuracyCircle) {
+            userAccuracyCircle = L.circle(latLng, {
+                radius: accuracy,
+                color: '#1b6d24',
+                weight: 1,
+                opacity: 0.35,
+                fillColor: '#a0f399',
+                fillOpacity: 0.16,
+                interactive: false
+            }).addTo(mapInstance);
+        } else {
+            userAccuracyCircle.setLatLng(latLng);
+            userAccuracyCircle.setRadius(accuracy);
+        }
+    }
+}
+
+function requestUserLocation({ forceFly = true, highAccuracy = true, zoom = 15 } = {}) {
+    if (!mapInstance) return;
+
+    if (!('geolocation' in navigator)) {
+        console.warn('Geolocation is not supported by this browser.');
+        return;
+    }
+
+    if (isLocatingUser) return;
+    isLocatingUser = true;
+
+    const recenterBtn = document.getElementById('btn-recenter');
+    if (recenterBtn) {
+        recenterBtn.classList.add('is-locating');
+    }
+
+    navigator.geolocation.getCurrentPosition(
+        (position) => {
+            isLocatingUser = false;
+            if (recenterBtn) {
+                recenterBtn.classList.remove('is-locating');
+            }
+
+            const { latitude, longitude, accuracy } = position.coords;
+            updateUserLocationMarker(latitude, longitude, accuracy);
+
+            if (forceFly) {
+                mapInstance.flyTo([latitude, longitude], zoom, { duration: 1.0 });
+            }
+        },
+        (error) => {
+            isLocatingUser = false;
+            if (recenterBtn) {
+                recenterBtn.classList.remove('is-locating');
+            }
+
+            console.warn('Geolocation error:', error.code, error.message);
+
+            // If we already have a previous GPS fix and the user tapped recenter, still go there
+            if (forceFly && lastKnownUserCoords) {
+                mapInstance.flyTo([lastKnownUserCoords.lat, lastKnownUserCoords.lng], zoom, { duration: 1.0 });
+            }
+        },
+        {
+            enableHighAccuracy: highAccuracy,
+            timeout: 10000,
+            maximumAge: 30000
+        }
+    );
+}
 
 /**
  * Global Helper: Interactive Chip Toggle for Interests
@@ -554,10 +655,11 @@ function initViewSwitching() {
             loadCurrentUserProfile(currentSession.user);
         }
 
-        // Re-render Leaflet Map size when switching to map view
+        // Re-render Leaflet Map size & check/center user location when switching to map view
         if (targetViewId === 'view-map' && mapInstance) {
             setTimeout(() => {
                 mapInstance.invalidateSize();
+                requestUserLocation({ forceFly: true, highAccuracy: true, zoom: 15 });
             }, 200);
         }
     };
@@ -1283,9 +1385,9 @@ function initLeafletMap() {
 
     if (zoomInBtn) zoomInBtn.addEventListener('click', () => mapInstance.zoomIn());
     if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => mapInstance.zoomOut());
-    if (recenterBtn) {
+if (recenterBtn) {
         recenterBtn.addEventListener('click', () => {
-            mapInstance.flyTo([maadiLat, maadiLng], 14, { duration: 1.2 });
+            requestUserLocation({ forceFly: true, highAccuracy: true, zoom: 15 });
         });
     }
 }
