@@ -57,7 +57,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     initSignUpHandlers();           // <-- Sign Up Form & Password Toggle Handlers
     initGoogleAuthHandlers();
     initPasswordResetHandlers();    // <-- Forgot & Reset Password Handlers
-    initSignOutHandler();           // <-- Sign Out Button Handler
+    initSignOutHandler();
+    initReportViewHandlers();           // <-- Sign Out Button Handler
     await initAuthSession();        // <-- Supabase Session Check & Auth State Sync
 });
 
@@ -576,6 +577,365 @@ function initSignOutHandler() {
         e.preventDefault();
         await window.signOutUser();
     });
+}
+
+function initReportViewHandlers() {
+    const reportView = document.getElementById('view-report');
+    if (!reportView) return;
+
+    const reportForm = document.getElementById('report-form');
+    const photoInput = document.getElementById('report-photo-input');
+    const dropzone = document.getElementById('report-upload-dropzone');
+    const addPhotoBtn = document.getElementById('btn-report-add-photo');
+    const slotAddBtn = document.getElementById('btn-report-slot-add');
+    const thumbnailsStrip = document.getElementById('report-thumbnails-strip');
+    const photoHint = document.getElementById('report-photo-hint');
+
+    const editLocationBtn = document.getElementById('btn-report-edit-location');
+    const gpsBadge = document.getElementById('report-gps-badge');
+    const gpsLabel = document.getElementById('report-gps-label');
+    const locTitleEl = document.getElementById('report-loc-title');
+    const locSubEl = document.getElementById('report-loc-sub');
+
+    const categorySelect = document.getElementById('category');
+    const titleInput = document.getElementById('report-title');
+    const descTextarea = document.getElementById('report-desc');
+    const descCounter = document.getElementById('report-desc-counter');
+    const feedbackEl = document.getElementById('report-feedback');
+    const submitBtn = document.getElementById('btn-report-submit');
+
+    const trackingList = document.getElementById('report-tracking-list');
+    const activeBadge = document.getElementById('report-active-badge');
+
+    const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+    const MAX_PHOTOS = 5;
+    let activeReportCount = 1;
+    let nextReportNumber = 4090;
+
+    function toArabicDigits(num) {
+        return String(num).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+    }
+
+    function escapeHtml(str) {
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function setReportFeedback(message, variant = 'error') {
+        if (!feedbackEl) return;
+        feedbackEl.classList.remove('is-visible', 'is-error', 'is-success');
+        if (!message) {
+            feedbackEl.textContent = '';
+            return;
+        }
+        feedbackEl.textContent = message;
+        feedbackEl.classList.add('is-visible', variant === 'success' ? 'is-success' : 'is-error');
+    }
+
+    function updateDescCounter() {
+        if (!descTextarea || !descCounter) return;
+        const len = descTextarea.value.length;
+        descCounter.textContent = `${toArabicDigits(len)} / ${toArabicDigits(300)}`;
+    }
+
+    function syncThumbnailsUI() {
+        if (!thumbnailsStrip) return;
+        const boxes = thumbnailsStrip.querySelectorAll('.thumb-preview-box');
+        boxes.forEach((box, idx) => {
+            let mainBadge = box.querySelector('.thumb-badge-main');
+            if (idx === 0) {
+                if (!mainBadge) {
+                    mainBadge = document.createElement('div');
+                    mainBadge.className = 'thumb-badge-main';
+                    mainBadge.textContent = 'رئيسية';
+                    box.appendChild(mainBadge);
+                }
+            } else if (mainBadge) {
+                mainBadge.remove();
+            }
+        });
+
+        if (photoHint) {
+            photoHint.textContent = boxes.length > 0
+                ? `تم إرفاق ${toArabicDigits(boxes.length)} صور`
+                : 'مطلوب صورة واحدة كحد أدنى';
+        }
+
+        if (slotAddBtn) {
+            slotAddBtn.style.display = boxes.length >= MAX_PHOTOS ? 'none' : '';
+        }
+    }
+
+    function bindDeleteButton(btn) {
+        if (!btn || btn.dataset.boundDelete) return;
+        btn.dataset.boundDelete = 'true';
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const box = btn.closest('.thumb-preview-box');
+            if (box) {
+                const img = box.querySelector('img');
+                if (img && img.dataset.objectUrl) {
+                    URL.revokeObjectURL(img.dataset.objectUrl);
+                }
+                box.remove();
+                syncThumbnailsUI();
+                setReportFeedback('');
+            }
+        });
+    }
+
+    function appendThumbnailPreview(src, altText, objectUrl = '') {
+        if (!thumbnailsStrip) return;
+        const box = document.createElement('div');
+        box.className = 'thumb-preview-box';
+
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = altText || 'صورة معاينة';
+        if (objectUrl) {
+            img.dataset.objectUrl = objectUrl;
+        }
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'thumb-delete-btn';
+        delBtn.setAttribute('aria-label', 'حذف الصورة');
+        delBtn.innerHTML = '<span class="material-symbols-outlined icon-sm">close</span>';
+        bindDeleteButton(delBtn);
+
+        box.appendChild(img);
+        box.appendChild(delBtn);
+
+        if (slotAddBtn && slotAddBtn.parentElement === thumbnailsStrip) {
+            thumbnailsStrip.insertBefore(box, slotAddBtn);
+        } else {
+            thumbnailsStrip.appendChild(box);
+        }
+
+        syncThumbnailsUI();
+    }
+
+    function openPhotoPicker() {
+        if (!photoInput) return;
+        const currentCount = thumbnailsStrip ? thumbnailsStrip.querySelectorAll('.thumb-preview-box').length : 0;
+        if (currentCount >= MAX_PHOTOS) {
+            setReportFeedback(`الحد الأقصى للصور هو ${toArabicDigits(MAX_PHOTOS)} صور.`);
+            return;
+        }
+        photoInput.click();
+    }
+
+    // Bind initial thumbnail delete buttons
+    if (thumbnailsStrip) {
+        thumbnailsStrip.querySelectorAll('.thumb-delete-btn').forEach(bindDeleteButton);
+        syncThumbnailsUI();
+    }
+
+    if (dropzone) {
+        dropzone.addEventListener('click', (e) => {
+            if (e.target.closest('#btn-report-add-photo')) return;
+            openPhotoPicker();
+        });
+        dropzone.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                openPhotoPicker();
+            }
+        });
+    }
+
+    if (addPhotoBtn) {
+        addPhotoBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openPhotoPicker();
+        });
+    }
+
+    if (slotAddBtn) {
+        slotAddBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            openPhotoPicker();
+        });
+    }
+
+    if (photoInput) {
+        photoInput.addEventListener('change', () => {
+            const files = Array.from(photoInput.files || []);
+            photoInput.value = '';
+            if (!files.length) return;
+
+            setReportFeedback('');
+            const currentCount = thumbnailsStrip ? thumbnailsStrip.querySelectorAll('.thumb-preview-box').length : 0;
+            const availableSlots = Math.max(0, MAX_PHOTOS - currentCount);
+
+            if (availableSlots === 0) {
+                setReportFeedback(`الحد الأقصى للصور هو ${toArabicDigits(MAX_PHOTOS)} صور.`);
+                return;
+            }
+
+            const filesToProcess = files.slice(0, availableSlots);
+            filesToProcess.forEach((file) => {
+                const isValidType = file.type === 'image/jpeg' || file.type === 'image/png';
+                if (!isValidType) {
+                    setReportFeedback('يرجى اختيار صور بصيغة JPG أو PNG فقط.');
+                    return;
+                }
+                if (file.size > MAX_FILE_SIZE_BYTES) {
+                    setReportFeedback('حجم الصورة يجب ألا يتجاوز 10 ميغابايت.');
+                    return;
+                }
+                const url = URL.createObjectURL(file);
+                appendThumbnailPreview(url, file.name, url);
+            });
+        });
+    }
+
+    // Location refresh handler
+    if (editLocationBtn) {
+        editLocationBtn.addEventListener('click', () => {
+            if (!('geolocation' in navigator)) {
+                setReportFeedback('متصفحك لا يدعم تحديد الموقع الجغرافي تلقائياً.');
+                return;
+            }
+
+            setReportFeedback('');
+            editLocationBtn.disabled = true;
+            if (gpsLabel) gpsLabel.textContent = 'جارٍ التحديد...';
+
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const { latitude, longitude, accuracy } = pos.coords;
+                    const roundedAccuracy = Math.max(1, Math.round(accuracy || 5));
+                    if (locTitleEl) {
+                        locTitleEl.textContent = `${latitude.toFixed(4)}° N, ${longitude.toFixed(4)}° E`;
+                    }
+                    if (locSubEl) {
+                        locSubEl.textContent = `تم تحديث الموقع الحالي (دقة ${toArabicDigits(roundedAccuracy)} أمتار)`;
+                    }
+                    if (gpsBadge) gpsBadge.classList.remove('is-locating');
+                    if (gpsLabel) gpsLabel.textContent = 'GPS نشط';
+                    editLocationBtn.disabled = false;
+                },
+                (err) => {
+                    console.warn('Report view geolocation error:', err.message);
+                    if (gpsLabel) gpsLabel.textContent = 'GPS نشط';
+                    editLocationBtn.disabled = false;
+                    setReportFeedback('تعذر الحصول على إحداثيات GPS؛ تم الإبقاء على الموقع الحالي.');
+                },
+                {
+                    enableHighAccuracy: true,
+                    timeout: 10000,
+                    maximumAge: 30000
+                }
+            );
+        });
+    }
+
+    // Description character counter
+    if (descTextarea) {
+        descTextarea.addEventListener('input', () => {
+            updateDescCounter();
+            setReportFeedback('');
+        });
+        updateDescCounter();
+    }
+
+    if (titleInput) {
+        titleInput.addEventListener('input', () => setReportFeedback(''));
+    }
+
+    // Submit report and append to "بلاغاتي السابقة"
+    if (reportForm) {
+        reportForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            setReportFeedback('');
+
+            const photoCount = thumbnailsStrip ? thumbnailsStrip.querySelectorAll('.thumb-preview-box').length : 0;
+            const titleVal = titleInput ? titleInput.value.trim() : '';
+            const descVal = descTextarea ? descTextarea.value.trim() : '';
+            const categoryText = categorySelect && categorySelect.selectedOptions[0]
+                ? categorySelect.selectedOptions[0].textContent.trim()
+                : '';
+            const locationText = locTitleEl ? locTitleEl.textContent.trim() : 'وادي دجلة, المعادي';
+
+            if (photoCount < 1) {
+                setReportFeedback('يرجى إرفاق صورة واحدة على الأقل لتوثيق الموقع.');
+                return;
+            }
+            if (!titleVal) {
+                setReportFeedback('يرجى إدخال عنوان واضح للبلاغ.');
+                if (titleInput) titleInput.focus();
+                return;
+            }
+            if (!descVal) {
+                setReportFeedback('يرجى كتابة وصف دقيق للمشكلة قبل الإرسال.');
+                if (descTextarea) descTextarea.focus();
+                return;
+            }
+
+            setButtonLoading(submitBtn, true, 'جارٍ إرسال البلاغ...');
+
+            const reportCode = `#GRN-${nextReportNumber++}`;
+            const noteSummary = `${escapeHtml(categoryText)} — ${escapeHtml(locationText)}: ${escapeHtml(descVal)}`;
+
+            if (trackingList) {
+                const newItem = document.createElement('div');
+                newItem.className = 'tracking-item-card';
+                newItem.innerHTML = `
+                    <div class="tracking-item-top">
+                        <div>
+                            <span class="tracking-id">بلاغ رقم ${escapeHtml(reportCode)}</span>
+                            <h3 class="tracking-title">${escapeHtml(titleVal)}</h3>
+                        </div>
+                        <span class="status-pill-progress">تم الإرسال</span>
+                    </div>
+                    <div class="timeline-container">
+                        <div class="timeline-line-bg"></div>
+                        <div class="timeline-line-active is-submitted"></div>
+                        <div class="timeline-step active">
+                            <div class="step-dot active-dot"><span class="inner-dot"></span></div>
+                            <span class="timeline-label active-label">تم الإرسال</span>
+                        </div>
+                        <div class="timeline-step">
+                            <div class="step-dot"><span class="material-symbols-outlined icon-sm">pending</span></div>
+                            <span class="timeline-label">قيد المراجعة</span>
+                        </div>
+                        <div class="timeline-step">
+                            <div class="step-dot"><span class="material-symbols-outlined icon-sm">pending</span></div>
+                            <span class="timeline-label">قيد العمل</span>
+                        </div>
+                        <div class="timeline-step">
+                            <div class="step-dot"><span class="material-symbols-outlined icon-sm">pending</span></div>
+                            <span class="timeline-label">مكتمل</span>
+                        </div>
+                    </div>
+                    <div class="timeline-note">
+                        <span class="material-symbols-outlined text-secondary icon-sm">verified</span>
+                        <span>${noteSummary}</span>
+                    </div>
+                `;
+                trackingList.prepend(newItem);
+            }
+
+            activeReportCount += 1;
+            if (activeBadge) {
+                activeBadge.textContent = `بلاغ نشط (${toArabicDigits(activeReportCount)})`;
+            }
+
+            if (titleInput) titleInput.value = '';
+            if (descTextarea) descTextarea.value = '';
+            updateDescCounter();
+
+            setButtonLoading(submitBtn, false);
+            setReportFeedback(`تم إرسال البلاغ بنجاح برقم ${reportCode} وإضافته إلى بلاغاتك السابقة.`, 'success');
+        });
+    }
 }
 
 /**

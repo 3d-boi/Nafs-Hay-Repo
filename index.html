@@ -371,24 +371,24 @@
             </main>
         </div>
 
-        <!-- ===================================================================
+<!-- ===================================================================
              SCREEN 3: REPORT A PLACE VIEW (#view-report)
              =================================================================== -->
         <div id="view-report" class="app-view">
             <!-- Top App Bar Component -->
             <header class="app-header map-header">
-                <button class="icon-btn" id="btn-report-back" aria-label="الرجوع">
+                <button class="icon-btn" id="btn-report-back" type="button" aria-label="الرجوع">
                     <span class="material-symbols-outlined">arrow_forward</span>
                 </button>
                 <h1 class="header-title-center">الإبلاغ عن مكان محتاج تحسين</h1>
-                <button class="icon-btn notification-btn" aria-label="الإشعارات">
+                <button class="icon-btn notification-btn" type="button" aria-label="الإشعارات">
                     <span class="material-symbols-outlined">notifications</span>
                     <span class="badge-count">3</span>
                 </button>
             </header>
 
             <!-- Main Content Flow Container -->
-            <main class="app-main" style="padding-bottom: 2rem;">
+            <main class="app-main report-main">
                 <!-- Context Sub-header Banner -->
                 <div class="report-banner">
                     <div class="report-banner-icon">
@@ -401,7 +401,7 @@
                 </div>
 
                 <!-- Main Step-by-Step Reporting Card -->
-                <div class="report-card">
+                <form class="report-card" id="report-form" novalidate>
                     <!-- Step 1: Photo Upload Section -->
                     <div class="form-step-group">
                         <div class="step-header">
@@ -409,40 +409,48 @@
                                 <span class="step-number">١</span>
                                 <span class="step-title">صور توثيق الموقع</span>
                             </div>
-                            <span class="step-hint">مطلوب صورة واحدة كحد أدنى</span>
+                            <span class="step-hint" id="report-photo-hint">مطلوب صورة واحدة كحد أدنى</span>
                         </div>
-                        
-                        <div class="upload-dropzone">
+
+                        <input
+                            type="file"
+                            id="report-photo-input"
+                            accept="image/jpeg,image/png"
+                            multiple
+                            class="report-file-input"
+                        />
+
+                        <div class="upload-dropzone" id="report-upload-dropzone" role="button" tabindex="0" aria-label="التقط صورة للمكان أو اختر من المعرض">
                             <div class="upload-icon-circle">
                                 <span class="material-symbols-outlined">photo_camera</span>
                             </div>
                             <p class="upload-text">التقط صورة للمكان أو اختر من المعرض</p>
                             <p class="upload-subtext">يدعم بصيغ JPG, PNG حتى 10 ميغابايت</p>
-                            <button class="btn-add-photo" type="button">
+                            <button class="btn-add-photo" id="btn-report-add-photo" type="button">
                                 <span class="material-symbols-outlined icon-sm">add</span>
                                 <span>إضافة صورة</span>
                             </button>
                         </div>
 
                         <!-- Uploaded Preview Thumbnails Strip -->
-                        <div class="thumbnails-strip">
+                        <div class="thumbnails-strip" id="report-thumbnails-strip">
                             <div class="thumb-preview-box">
                                 <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuC286E1Y7pSRe25UJIt7lM_nNH6v6EKgfSE7IPUN9kO977_yH9KBaS3LzJ07XRO7KLq8atHNM7eGr3xRskuBrm3sVBPawyjIjotBzbeKurgDZj08WHz4Kzvnk7QqV5YhCOJ-7rEZqsUAMnIJ1VTNFIsSgW17ZQVshFp4JIMIQ6FAlkPytRiF-wXuydUYrTJAHYq5wN2WyXgulHAmVwR7It4lYhTJ4tC-rh5tQ1WixXb_QkT_HklEkdC" alt="Preview 1">
-                                <button class="thumb-delete-btn" aria-label="حذف الصورة">
+                                <button class="thumb-delete-btn" type="button" aria-label="حذف الصورة">
                                     <span class="material-symbols-outlined icon-sm">close</span>
                                 </button>
                                 <div class="thumb-badge-main">رئيسية</div>
                             </div>
                             <div class="thumb-preview-box">
                                 <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuC4DM-k1ImTM91UUR3rAxE6QhE-9WjkUi-CjrfyoTFaNQ-mItP4VMUocJpPt1HqyOyIl0Y7zbF_XXKTeptoTNn5sWViv_LBLdVRuatpqRH-dLo9uMt3z2ivYwSEEoAPbfJzydmba5dcRZepWYD0Pdnj7QdWx7T29-WVZbeEJAuDMBH4y-xS9ADaeW8NAGD1UlN6-myAK-Wf82Jnfz09IAwdLxGbuFKiFlwfm1VGFYU1feQWgXIaOxbX" alt="Preview 2">
-                                <button class="thumb-delete-btn" aria-label="حذف الصورة">
+                                <button class="thumb-delete-btn" type="button" aria-label="حذف الصورة">
                                     <span class="material-symbols-outlined icon-sm">close</span>
                                 </button>
                             </div>
-                            <div class="thumb-add-slot">
+                            <button type="button" class="thumb-add-slot" id="btn-report-slot-add" aria-label="إضافة صورة أخرى">
                                 <span class="material-symbols-outlined">add_photo_alternate</span>
                                 <span class="slot-text">+ صورة</span>
-                            </div>
+                            </button>
                         </div>
                     </div>
 
@@ -455,9 +463,9 @@
                                 <span class="step-number">٢</span>
                                 <span class="step-title">الموقع الجغرافي</span>
                             </div>
-                            <div class="gps-active-badge">
+                            <div class="gps-active-badge" id="report-gps-badge">
                                 <span class="pulse-dot"></span>
-                                <span>GPS نشط</span>
+                                <span id="report-gps-label">GPS نشط</span>
                             </div>
                         </div>
 
@@ -475,11 +483,11 @@
                                 <div class="location-info-left">
                                     <span class="material-symbols-outlined text-primary">near_me</span>
                                     <div class="location-text-group">
-                                        <p class="loc-title">وادي دجلة, المعادي</p>
-                                        <p class="loc-sub">القاهرة، جمهورية مصر العربية (دقة ٤ أمتار)</p>
+                                        <p class="loc-title" id="report-loc-title">وادي دجلة, المعادي</p>
+                                        <p class="loc-sub" id="report-loc-sub">القاهرة، جمهورية مصر العربية (دقة ٤ أمتار)</p>
                                     </div>
                                 </div>
-                                <button class="btn-text-edit" type="button">تعديل على الخريطة</button>
+                                <button class="btn-text-edit" id="btn-report-edit-location" type="button">تعديل على الخريطة</button>
                             </div>
                         </div>
                     </div>
@@ -487,7 +495,7 @@
                     <hr class="form-divider">
 
                     <!-- Step 3: Form Fields -->
-                    <div class="form-step-group space-y-3.5">
+                    <div class="form-step-group report-fields-stack">
                         <div class="step-header">
                             <div class="step-title-wrapper">
                                 <span class="step-number">٣</span>
@@ -518,76 +526,79 @@
                         <!-- Description Textarea -->
                         <div class="input-group">
                             <label class="input-label" for="report-desc">الوصف الدقيق</label>
-                            <textarea id="report-desc" rows="3" class="form-input form-textarea" placeholder="اكتب وصفاً دقيقاً لما يحتاجه هذا المكان (مثل نوع الأشجار المناسبة، حالة الرصيف، أو مشكلة المياه)..."></textarea>
+                            <textarea id="report-desc" rows="3" maxlength="300" class="form-input form-textarea" placeholder="اكتب وصفاً دقيقاً لما يحتاجه هذا المكان (مثل نوع الأشجار المناسبة، حالة الرصيف، أو مشكلة المياه)..."></textarea>
                             <div class="textarea-footer-info">
                                 <span>كلما كان الوصف أدق ساعد الفرق الميدانية أسرع</span>
-                                <span>٠ / ٣٠٠</span>
+                                <span id="report-desc-counter">٠ / ٣٠٠</span>
                             </div>
                         </div>
                     </div>
 
+                    <div id="report-feedback" class="report-feedback" role="alert" aria-live="polite"></div>
+
                     <!-- Submit Button -->
-                    <div class="pt-2">
-                        <button type="button" class="btn btn-primary w-full h-12 rounded-xl text-headline-sm shadow-lg shadow-primary-container/20">
+                    <div class="report-submit-wrap">
+                        <button type="submit" id="btn-report-submit" class="btn btn-primary btn-report-submit">
                             <span>إرسال البلاغ</span>
-                            <span class="text-xl">🚀</span>
+                            <span class="report-submit-emoji">🚀</span>
                         </button>
                     </div>
-                </div>
+                </form>
 
                 <!-- Secondary Section: Previous Reports Tracking Timeline -->
-                <section class="previous-reports-section">
+                <section class="previous-reports-section" id="report-previous-section">
                     <div class="reports-sec-header">
                         <div class="reports-sec-title-group">
                             <span class="material-symbols-outlined text-primary">history</span>
                             <h2 class="section-title">بلاغاتي السابقة</h2>
                         </div>
-                        <span class="active-report-badge">بلاغ نشط (١)</span>
+                        <span class="active-report-badge" id="report-active-badge">بلاغ نشط (١)</span>
                     </div>
 
-                    <!-- Single Tracking Item Card -->
-                    <div class="tracking-item-card">
-                        <div class="tracking-item-top">
-                            <div>
-                                <span class="tracking-id">بلاغ رقم #GRN-4089</span>
-                                <h3 class="tracking-title">غرس أشجار ظل في ممشى الحي الشمالي</h3>
+                    <div class="report-tracking-list" id="report-tracking-list">
+                        <!-- Single Tracking Item Card -->
+                        <div class="tracking-item-card">
+                            <div class="tracking-item-top">
+                                <div>
+                                    <span class="tracking-id">بلاغ رقم #GRN-4089</span>
+                                    <h3 class="tracking-title">غرس أشجار ظل في ممشى الحي الشمالي</h3>
+                                </div>
+                                <span class="status-pill-progress">قيد العمل</span>
                             </div>
-                            <span class="status-pill-progress">قيد العمل</span>
-                        </div>
 
-                        <!-- Step Progression Timeline -->
-                        <div class="timeline-container">
-                            <div class="timeline-line-bg"></div>
-                            <div class="timeline-line-active"></div>
+                            <!-- Step Progression Timeline -->
+                            <div class="timeline-container">
+                                <div class="timeline-line-bg"></div>
+                                <div class="timeline-line-active"></div>
 
-                            <div class="timeline-step completed">
-                                <div class="step-dot"><span class="material-symbols-outlined icon-sm">check</span></div>
-                                <span class="timeline-label">تم الإرسال</span>
+                                <div class="timeline-step completed">
+                                    <div class="step-dot"><span class="material-symbols-outlined icon-sm">check</span></div>
+                                    <span class="timeline-label">تم الإرسال</span>
+                                </div>
+                                <div class="timeline-step completed">
+                                    <div class="step-dot"><span class="material-symbols-outlined icon-sm">check</span></div>
+                                    <span class="timeline-label">قيد المراجعة</span>
+                                </div>
+                                <div class="timeline-step active">
+                                    <div class="step-dot active-dot"><span class="inner-dot"></span></div>
+                                    <span class="timeline-label active-label">قيد العمل</span>
+                                </div>
+                                <div class="timeline-step">
+                                    <div class="step-dot"><span class="material-symbols-outlined icon-sm">pending</span></div>
+                                    <span class="timeline-label">مكتمل</span>
+                                </div>
                             </div>
-                            <div class="timeline-step completed">
-                                <div class="step-dot"><span class="material-symbols-outlined icon-sm">check</span></div>
-                                <span class="timeline-label">قيد المراجعة</span>
-                            </div>
-                            <div class="timeline-step active">
-                                <div class="step-dot active-dot"><span class="inner-dot"></span></div>
-                                <span class="timeline-label active-label">قيد العمل</span>
-                            </div>
-                            <div class="timeline-step">
-                                <div class="step-dot"><span class="material-symbols-outlined icon-sm">pending</span></div>
-                                <span class="timeline-label">مكتمل</span>
-                            </div>
-                        </div>
 
-                        <!-- Progress Update Note -->
-                        <div class="timeline-note">
-                            <span class="material-symbols-outlined text-secondary icon-sm">verified</span>
-                            <span>تم اعتماد المبادرة وفريق البلدية بدأ بزراعة 45 شتلة نيم وسدر.</span>
+                            <!-- Progress Update Note -->
+                            <div class="timeline-note">
+                                <span class="material-symbols-outlined text-secondary icon-sm">verified</span>
+                                <span>تم اعتماد المبادرة وفريق البلدية بدأ بزراعة 45 شتلة نيم وسدر.</span>
+                            </div>
                         </div>
                     </div>
                 </section>
             </main>
         </div>
-
 <!-- ===================================================================
              SCREEN 4: COMMUNITY SUGGESTIONS VIEW (#view-community)
              =================================================================== -->
