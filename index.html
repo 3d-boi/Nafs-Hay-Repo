@@ -389,16 +389,7 @@
 
             <!-- Main Content Flow Container -->
             <main class="app-main report-main">
-                <!-- Context Sub-header Banner -->
-                <div class="report-banner">
-                    <div class="report-banner-icon">
-                        <span class="material-symbols-outlined">eco</span>
-                    </div>
-                    <div>
-                        <h2 class="report-banner-title">معاً لمدن أكثر اخضراراً ونقاءً</h2>
-                        <p class="report-banner-desc">مساهمتك المباشرة تساعد بلديتك في رصد وإعادة تأهيل المساحات وتحويلها إلى واحات بيئية مستدامة.</p>
-                    </div>
-                </div>
+
 
                 <!-- Main Step-by-Step Reporting Card -->
                 <form class="report-card" id="report-form" novalidate>
@@ -432,22 +423,9 @@
                             </button>
                         </div>
 
-                        <!-- Uploaded Preview Thumbnails Strip -->
+                        <!-- Uploaded Preview Thumbnails Strip (starts empty of dummy photos) -->
                         <div class="thumbnails-strip" id="report-thumbnails-strip">
-                            <div class="thumb-preview-box">
-                                <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuC286E1Y7pSRe25UJIt7lM_nNH6v6EKgfSE7IPUN9kO977_yH9KBaS3LzJ07XRO7KLq8atHNM7eGr3xRskuBrm3sVBPawyjIjotBzbeKurgDZj08WHz4Kzvnk7QqV5YhCOJ-7rEZqsUAMnIJ1VTNFIsSgW17ZQVshFp4JIMIQ6FAlkPytRiF-wXuydUYrTJAHYq5wN2WyXgulHAmVwR7It4lYhTJ4tC-rh5tQ1WixXb_QkT_HklEkdC" alt="Preview 1">
-                                <button class="thumb-delete-btn" type="button" aria-label="حذف الصورة">
-                                    <span class="material-symbols-outlined icon-sm">close</span>
-                                </button>
-                                <div class="thumb-badge-main">رئيسية</div>
-                            </div>
-                            <div class="thumb-preview-box">
-                                <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuC4DM-k1ImTM91UUR3rAxE6QhE-9WjkUi-CjrfyoTFaNQ-mItP4VMUocJpPt1HqyOyIl0Y7zbF_XXKTeptoTNn5sWViv_LBLdVRuatpqRH-dLo9uMt3z2ivYwSEEoAPbfJzydmba5dcRZepWYD0Pdnj7QdWx7T29-WVZbeEJAuDMBH4y-xS9ADaeW8NAGD1UlN6-myAK-Wf82Jnfz09IAwdLxGbuFKiFlwfm1VGFYU1feQWgXIaOxbX" alt="Preview 2">
-                                <button class="thumb-delete-btn" type="button" aria-label="حذف الصورة">
-                                    <span class="material-symbols-outlined icon-sm">close</span>
-                                </button>
-                            </div>
-                            <button type="button" class="thumb-add-slot" id="btn-report-slot-add" aria-label="إضافة صورة أخرى">
+                            <button type="button" class="thumb-add-slot" id="btn-report-slot-add" aria-label="إضافة صورة">
                                 <span class="material-symbols-outlined">add_photo_alternate</span>
                                 <span class="slot-text">+ صورة</span>
                             </button>
@@ -463,20 +441,14 @@
                                 <span class="step-number">٢</span>
                                 <span class="step-title">الموقع الجغرافي</span>
                             </div>
-                            <div class="gps-active-badge" id="report-gps-badge">
-                                <span class="pulse-dot"></span>
-                                <span id="report-gps-label">GPS نشط</span>
-                            </div>
                         </div>
 
                         <div class="location-map-preview">
-                            <div class="mini-map-container">
-                                <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuDuSTMJPiAxzdb1VTsHlsFZFSanKRIsl1bj_O6TH9HLVLXxa7yZ25SEWhsUcqT987ZYl5us4Sq7X54DiH5zrq9NqkstxMpYHcfBzaSf8HFAXsaKJNHtVsuCdXiN_-k0Ln4A20LVNencee1HEpR7gRv10KSiRPd3LTxvQPkOnKO4kx3pyBB8SIE8-bdP8M37g-UpQ929Ksdbnffd1yXEGr9zSSbZSDjVMh4qLGdwUtqfw6nkcQkA8Va3" alt="Location Map" class="mini-map-img">
-                                <div class="map-pin-pulse-center">
-                                    <span class="pin-ping-ring"></span>
-                                    <div class="pin-icon-bubble">
-                                        <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">location_on</span>
-                                    </div>
+                            <div class="mini-map-container" id="report-mini-map-container">
+                                <div id="report-mini-map" class="report-mini-map" aria-label="خريطة الموقع الحالي"></div>
+                                <div class="report-map-picker-bar" id="report-map-picker-bar" hidden>
+                                    <button type="button" class="btn-report-map-cancel" id="btn-report-map-cancel">إلغاء</button>
+                                    <button type="button" class="btn-report-map-confirm" id="btn-report-map-confirm">تأكيد الموقع</button>
                                 </div>
                             </div>
                             <div class="location-meta-footer">
@@ -503,24 +475,10 @@
                             </div>
                         </div>
 
-                        <!-- Problem Category Dropdown -->
-                        <div class="input-group">
-                            <label class="input-label" for="category">تصنيف المشكلة</label>
-                            <div class="select-wrapper">
-                                <select id="category" class="form-input form-select">
-                                    <option value="trees">غياب أشجار ومساحات خضراء (تشجير وزراعة)</option>
-                                    <option value="waste">نظافة ومخلفات بيئية</option>
-                                    <option value="maintenance">صيانة مرافق الحديقة وشبكات الري</option>
-                                    <option value="encroachment">تعديات على الرصيف والممشى الأخضر</option>
-                                </select>
-                                <span class="material-symbols-outlined select-arrow">expand_more</span>
-                            </div>
-                        </div>
-
                         <!-- Title Input -->
                         <div class="input-group">
                             <label class="input-label" for="report-title">عنوان البلاغ</label>
-                            <input type="text" id="report-title" class="form-input" value="شارع يحتاج إلى حزام تشجير ومصدات غبار" placeholder="عنوان المكان أو الشارع...">
+                            <input type="text" id="report-title" class="form-input" value="" placeholder="عنوان المكان أو الشارع...">
                         </div>
 
                         <!-- Description Textarea -->

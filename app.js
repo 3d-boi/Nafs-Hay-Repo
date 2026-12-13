@@ -579,6 +579,9 @@ function initSignOutHandler() {
     });
 }
 
+/**
+ * Screen 3: Report a Place View Handlers (#view-report)
+ */
 function initReportViewHandlers() {
     const reportView = document.getElementById('view-report');
     if (!reportView) return;
@@ -591,13 +594,15 @@ function initReportViewHandlers() {
     const thumbnailsStrip = document.getElementById('report-thumbnails-strip');
     const photoHint = document.getElementById('report-photo-hint');
 
+    const mapContainer = document.getElementById('report-mini-map-container');
+    const pickerBar = document.getElementById('report-map-picker-bar');
+    const confirmMapBtn = document.getElementById('btn-report-map-confirm');
+    const cancelMapBtn = document.getElementById('btn-report-map-cancel');
+
     const editLocationBtn = document.getElementById('btn-report-edit-location');
-    const gpsBadge = document.getElementById('report-gps-badge');
-    const gpsLabel = document.getElementById('report-gps-label');
     const locTitleEl = document.getElementById('report-loc-title');
     const locSubEl = document.getElementById('report-loc-sub');
 
-    const categorySelect = document.getElementById('category');
     const titleInput = document.getElementById('report-title');
     const descTextarea = document.getElementById('report-desc');
     const descCounter = document.getElementById('report-desc-counter');
@@ -612,6 +617,15 @@ function initReportViewHandlers() {
     let activeReportCount = 1;
     let nextReportNumber = 4090;
 
+    // Report mini-map state
+    let reportMiniMap = null;
+    let reportPinMarker = null;
+    let reportAccuracyCircle = null;
+    let isFetchingReportLocation = false;
+    let hasAutoCenteredReportMap = false;
+    let pendingCoords = null;
+    let previousLocationSnapshot = null;
+
     function toArabicDigits(num) {
         return String(num).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
     }
@@ -624,6 +638,277 @@ function initReportViewHandlers() {
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
     }
+
+    function ensureReportMiniMap() {
+        const mapEl = document.getElementById('report-mini-map');
+        if (!mapEl || typeof L === 'undefined') return null;
+
+        if (!reportMiniMap) {
+            const initialCoords = lastKnownUserCoords
+                ? [lastKnownUserCoords.lat, lastKnownUserCoords.lng]
+                : [29.9602, 31.2569];
+
+            reportMiniMap = L.map(mapEl, {
+                zoomControl: false,
+                attributionControl: true,
+                dragging: true,
+                scrollWheelZoom: false
+            }).setView(initialCoords, 15);
+
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
+                maxZoom: 18,
+                attribution: 'Tiles &copy; Esri'
+            }).addTo(reportMiniMap);
+
+            const pinIcon = L.divIcon({
+                html: `
+                    <div class="marker-pin-wrapper">
+                        <div class="marker-bubble bubble-secondary">
+                            <span class="material-symbols-outlined icon-sm" style="font-variation-settings: 'FILL' 1;">location_on</span>
+                        </div>
+                    </div>
+                `,
+                className: 'custom-leaflet-marker',
+                iconSize: [36, 36],
+                iconAnchor: [18, 34]
+            });
+
+            reportPinMarker = L.marker(initialCoords, {
+                icon: pinIcon,
+                interactive: false
+            }).addTo(reportMiniMap);
+
+            // Allow moving the pin manually by tapping/clicking on the map
+            reportMiniMap.on('click', (e) => {
+                const { lat, lng } = e.latlng;
+                const title = `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E`;
+                const subtitle = 'تم تحديد الموقع يدوياً على الخريطة';
+                pendingCoords = { lat, lng, accuracy: 0, title, subtitle };
+
+                setReportMapPosition(lat, lng, 0, {
+                    fly: false,
+                    title,
+                    subtitle
+                });
+            });
+        }
+
+        return reportMiniMap;
+    }
+
+    function setReportMapPosition(lat, lng, accuracy = 0, { fly = true, zoom = 15, title = '', subtitle = '' } = {}) {
+        const map = ensureReportMiniMap();
+        if (!map) return;
+
+        const latLng = [lat, lng];
+        if (reportPinMarker) {
+            reportPinMarker.setLatLng(latLng);
+        }
+
+        if (typeof accuracy === 'number' && accuracy > 0 && accuracy <= 500) {
+            if (!reportAccuracyCircle) {
+                reportAccuracyCircle = L.circle(latLng, {
+                    radius: accuracy,
+                    color: '#1b6d24',
+                    weight: 1,
+                    opacity: 0.35,
+                    fillColor: '#a0f399',
+                    fillOpacity: 0.16,
+                    interactive: false
+                }).addTo(map);
+            } else {
+                reportAccuracyCircle.setLatLng(latLng);
+                reportAccuracyCircle.setRadius(accuracy);
+            }
+        } else if (reportAccuracyCircle) {
+            map.removeLayer(reportAccuracyCircle);
+            reportAccuracyCircle = null;
+        }
+
+        if (fly) {
+            map.flyTo(latLng, zoom, { duration: 0.8 });
+        } else {
+            map.setView(latLng, map.getZoom() || zoom);
+        }
+
+        if (title && locTitleEl) {
+            locTitleEl.textContent = title;
+        }
+        if (subtitle && locSubEl) {
+            locSubEl.textContent = subtitle;
+        }
+    }
+
+    function locateForReport({ showErrorFeedback = true } = {}) {
+        ensureReportMiniMap();
+
+        if (!('geolocation' in navigator)) {
+            if (showErrorFeedback) {
+                setReportFeedback('متصفحك لا يدعم تحديد الموقع الجغرافي تلقائياً.');
+            }
+            return;
+        }
+
+        if (isFetchingReportLocation) return;
+        isFetchingReportLocation = true;
+
+        if (editLocationBtn) {
+            editLocationBtn.disabled = true;
+            editLocationBtn.textContent = 'جارٍ التحديد...';
+        }
+
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                isFetchingReportLocation = false;
+                if (editLocationBtn) {
+                    editLocationBtn.disabled = false;
+                    editLocationBtn.textContent = 'تعديل على الخريطة';
+                }
+
+                const { latitude, longitude, accuracy } = pos.coords;
+                const roundedAccuracy = Math.max(1, Math.round(accuracy || 5));
+                const title = `${latitude.toFixed(4)}° N, ${longitude.toFixed(4)}° E`;
+                const subtitle = `تم تحديث الموقع الحالي (دقة ${toArabicDigits(roundedAccuracy)} أمتار)`;
+
+                lastKnownUserCoords = { lat: latitude, lng: longitude, accuracy };
+                pendingCoords = { lat: latitude, lng: longitude, accuracy, title, subtitle };
+
+                setReportMapPosition(latitude, longitude, accuracy, {
+                    fly: true,
+                    zoom: 15,
+                    title,
+                    subtitle
+                });
+            },
+            (err) => {
+                isFetchingReportLocation = false;
+                if (editLocationBtn) {
+                    editLocationBtn.disabled = false;
+                    editLocationBtn.textContent = 'تعديل على الخريطة';
+                }
+
+                console.warn('Report view geolocation error:', err.message);
+
+                if (lastKnownUserCoords) {
+                    setReportMapPosition(lastKnownUserCoords.lat, lastKnownUserCoords.lng, lastKnownUserCoords.accuracy || 0, {
+                        fly: true,
+                        zoom: 15
+                    });
+                }
+
+                if (showErrorFeedback) {
+                    setReportFeedback('تعذر الحصول على إحداثيات GPS؛ تم الإبقاء على الموقع الحالي.');
+                }
+            },
+            {
+                enableHighAccuracy: true,
+                timeout: 10000,
+                maximumAge: 30000
+            }
+        );
+    }
+
+    function openFullscreenMapPicker() {
+        const map = ensureReportMiniMap();
+        if (!map || !mapContainer) return;
+
+        const currentLatLng = reportPinMarker ? reportPinMarker.getLatLng() : map.getCenter();
+        previousLocationSnapshot = {
+            lat: currentLatLng.lat,
+            lng: currentLatLng.lng,
+            accuracy: reportAccuracyCircle ? reportAccuracyCircle.getRadius() : 0,
+            title: locTitleEl ? locTitleEl.textContent : '',
+            subtitle: locSubEl ? locSubEl.textContent : ''
+        };
+        pendingCoords = { ...previousLocationSnapshot };
+
+        document.body.classList.add('report-map-fullscreen');
+        mapContainer.classList.add('is-fullscreen');
+        if (pickerBar) pickerBar.hidden = false;
+
+        locateForReport({ showErrorFeedback: false });
+
+        setTimeout(() => {
+            map.invalidateSize();
+        }, 150);
+    }
+
+    function closeFullscreenMapPicker({ commit }) {
+        const map = ensureReportMiniMap();
+        if (!mapContainer) return;
+
+        if (!commit && previousLocationSnapshot) {
+            setReportMapPosition(
+                previousLocationSnapshot.lat,
+                previousLocationSnapshot.lng,
+                previousLocationSnapshot.accuracy,
+                {
+                    fly: false,
+                    title: previousLocationSnapshot.title,
+                    subtitle: previousLocationSnapshot.subtitle
+                }
+            );
+        } else if (commit && pendingCoords) {
+            lastKnownUserCoords = {
+                lat: pendingCoords.lat,
+                lng: pendingCoords.lng,
+                accuracy: pendingCoords.accuracy || 0
+            };
+            if (pendingCoords.title && locTitleEl) {
+                locTitleEl.textContent = pendingCoords.title;
+            }
+            if (pendingCoords.subtitle && locSubEl) {
+                locSubEl.textContent = pendingCoords.subtitle;
+            }
+        }
+
+        mapContainer.classList.remove('is-fullscreen');
+        document.body.classList.remove('report-map-fullscreen');
+        if (pickerBar) pickerBar.hidden = true;
+        previousLocationSnapshot = null;
+        pendingCoords = null;
+
+        if (map) {
+            setTimeout(() => {
+                map.invalidateSize();
+            }, 150);
+        }
+    }
+
+    function refreshReportViewLayout() {
+        const map = ensureReportMiniMap();
+        if (map) {
+            setTimeout(() => {
+                map.invalidateSize();
+                if (!hasAutoCenteredReportMap) {
+                    hasAutoCenteredReportMap = true;
+                    if (lastKnownUserCoords) {
+                        setReportMapPosition(lastKnownUserCoords.lat, lastKnownUserCoords.lng, lastKnownUserCoords.accuracy || 0, {
+                            fly: false,
+                            zoom: 15,
+                            title: `${lastKnownUserCoords.lat.toFixed(4)}° N, ${lastKnownUserCoords.lng.toFixed(4)}° E`,
+                            subtitle: 'الموقع الحالي على الخريطة'
+                        });
+                    }
+                    locateForReport({ showErrorFeedback: false });
+                }
+            }, 200);
+        }
+    }
+
+    // Watch for #view-report becoming active via switchView or direct class changes
+    const viewObserver = new MutationObserver(() => {
+        if (reportView.classList.contains('active-view')) {
+            refreshReportViewLayout();
+        }
+    });
+    viewObserver.observe(reportView, { attributes: true, attributeFilter: ['class'] });
+
+    window.addEventListener('resize', () => {
+        if (reportView.classList.contains('active-view') && reportMiniMap) {
+            reportMiniMap.invalidateSize();
+        }
+    });
 
     function setReportFeedback(message, variant = 'error') {
         if (!feedbackEl) return;
@@ -730,7 +1015,7 @@ function initReportViewHandlers() {
         photoInput.click();
     }
 
-    // Bind initial thumbnail delete buttons
+    // Initialize empty state for thumbnails
     if (thumbnailsStrip) {
         thumbnailsStrip.querySelectorAll('.thumb-delete-btn').forEach(bindDeleteButton);
         syncThumbnailsUI();
@@ -796,44 +1081,23 @@ function initReportViewHandlers() {
         });
     }
 
-    // Location refresh handler
+    // Location fullscreen picker handlers
     if (editLocationBtn) {
         editLocationBtn.addEventListener('click', () => {
-            if (!('geolocation' in navigator)) {
-                setReportFeedback('متصفحك لا يدعم تحديد الموقع الجغرافي تلقائياً.');
-                return;
-            }
-
             setReportFeedback('');
-            editLocationBtn.disabled = true;
-            if (gpsLabel) gpsLabel.textContent = 'جارٍ التحديد...';
+            openFullscreenMapPicker();
+        });
+    }
 
-            navigator.geolocation.getCurrentPosition(
-                (pos) => {
-                    const { latitude, longitude, accuracy } = pos.coords;
-                    const roundedAccuracy = Math.max(1, Math.round(accuracy || 5));
-                    if (locTitleEl) {
-                        locTitleEl.textContent = `${latitude.toFixed(4)}° N, ${longitude.toFixed(4)}° E`;
-                    }
-                    if (locSubEl) {
-                        locSubEl.textContent = `تم تحديث الموقع الحالي (دقة ${toArabicDigits(roundedAccuracy)} أمتار)`;
-                    }
-                    if (gpsBadge) gpsBadge.classList.remove('is-locating');
-                    if (gpsLabel) gpsLabel.textContent = 'GPS نشط';
-                    editLocationBtn.disabled = false;
-                },
-                (err) => {
-                    console.warn('Report view geolocation error:', err.message);
-                    if (gpsLabel) gpsLabel.textContent = 'GPS نشط';
-                    editLocationBtn.disabled = false;
-                    setReportFeedback('تعذر الحصول على إحداثيات GPS؛ تم الإبقاء على الموقع الحالي.');
-                },
-                {
-                    enableHighAccuracy: true,
-                    timeout: 10000,
-                    maximumAge: 30000
-                }
-            );
+    if (confirmMapBtn) {
+        confirmMapBtn.addEventListener('click', () => {
+            closeFullscreenMapPicker({ commit: true });
+        });
+    }
+
+    if (cancelMapBtn) {
+        cancelMapBtn.addEventListener('click', () => {
+            closeFullscreenMapPicker({ commit: false });
         });
     }
 
@@ -859,9 +1123,6 @@ function initReportViewHandlers() {
             const photoCount = thumbnailsStrip ? thumbnailsStrip.querySelectorAll('.thumb-preview-box').length : 0;
             const titleVal = titleInput ? titleInput.value.trim() : '';
             const descVal = descTextarea ? descTextarea.value.trim() : '';
-            const categoryText = categorySelect && categorySelect.selectedOptions[0]
-                ? categorySelect.selectedOptions[0].textContent.trim()
-                : '';
             const locationText = locTitleEl ? locTitleEl.textContent.trim() : 'وادي دجلة, المعادي';
 
             if (photoCount < 1) {
@@ -882,7 +1143,7 @@ function initReportViewHandlers() {
             setButtonLoading(submitBtn, true, 'جارٍ إرسال البلاغ...');
 
             const reportCode = `#GRN-${nextReportNumber++}`;
-            const noteSummary = `${escapeHtml(categoryText)} — ${escapeHtml(locationText)}: ${escapeHtml(descVal)}`;
+            const noteSummary = `${escapeHtml(locationText)}: ${escapeHtml(descVal)}`;
 
             if (trackingList) {
                 const newItem = document.createElement('div');
@@ -937,7 +1198,6 @@ function initReportViewHandlers() {
         });
     }
 }
-
 /**
  * Single-Page Application (SPA) View Switcher
  */
