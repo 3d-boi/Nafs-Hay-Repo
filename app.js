@@ -612,10 +612,16 @@ function initReportViewHandlers() {
     const trackingList = document.getElementById('report-tracking-list');
     const activeBadge = document.getElementById('report-active-badge');
 
-    const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
-    const MAX_PHOTOS = 5;
-    let activeReportCount = 1;
-    let nextReportNumber = 4090;
+    const MAX_RAW_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+    const MAX_PHOTOS = 3;
+    const MAX_IMAGE_DIMENSION = 1280;
+    const TARGET_IMAGE_BYTES = 200 * 1024; // ~200 KB sweet spot for free-tier storage & egress
+
+    // Maps each thumbnail DOM element to its original File object
+    const thumbnailFileMap = new WeakMap();
+
+    let hasLoadedUserPins = false;
+    let activeReportCount = 0;
 
     // Report mini-map state
     let reportMiniMap = null;
@@ -623,8 +629,26 @@ function initReportViewHandlers() {
     let reportAccuracyCircle = null;
     let isFetchingReportLocation = false;
     let hasAutoCenteredReportMap = false;
-    let pendingCoords = null;
-    let previousLocationSnapshot = null;
+    let hasManualLocation = false;
+
+    // Single source of truth for the confirmed report location
+    let confirmedLocation = {
+        lat: (typeof lastKnownUserCoords !== 'undefined' && lastKnownUserCoords) ? lastKnownUserCoords.lat : 29.9602,
+        lng: (typeof lastKnownUserCoords !== 'undefined' && lastKnownUserCoords) ? lastKnownUserCoords.lng : 31.2569,
+        zoom: 15,
+        accuracy: (typeof lastKnownUserCoords !== 'undefined' && lastKnownUserCoords) ? (lastKnownUserCoords.accuracy || 0) : 0,
+        title: locTitleEl ? locTitleEl.textContent.trim() : 'وادي دجلة, المعادي',
+        subtitle: locSubEl ? locSubEl.textContent.trim() : 'القاهرة، جمهورية مصر العربية'
+    };
+
+    // Working draft location while fullscreen picker is open
+    let draftLocation = null;
+
+    function getSupabaseClient() {
+        if (typeof supabaseClient !== 'undefined' && supabaseClient) return supabaseClient;
+        if (window.supabaseClient) return window.supabaseClient;
+        return null;
+    }
 
     function toArabicDigits(num) {
         return String(num).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
@@ -639,21 +663,208 @@ function initReportViewHandlers() {
             .replace(/'/g, '&#39;');
     }
 
+    function setReportFeedback(message, variant = 'error') {
+        if (!feedbackEl) return;
+        feedbackEl.classList.remove('is-visible', 'is-error', 'is-success');
+        if (!message) {
+            feedbackEl.textContent = '';
+            return;
+        }
+        feedbackEl.textContent = message;
+        feedbackEl.classList.add('is-visible', variant === 'success' ? 'is-success' : 'is-error');
+    }
+
+    // -------------------------------------------------------------------------
+    // Image Compression & Supabase Storage Upload Helpers
+    // -------------------------------------------------------------------------
+    function loadImageFromFile(file) {
+        return new Promise((resolve, reject) => {
+            const objectUrl = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+                URL.revokeObjectURL(objectUrl);
+                resolve(img);
+            };
+            img.onerror = (err) => {
+                URL.revokeObjectURL(objectUrl);
+                reject(err || new Error('تعذر قراءة الصورة.'));
+            };
+            img.src = objectUrl;
+        });
+    }
+
+    function canvasToBlob(canvas, type, quality) {
+        return new Promise((resolve) => {
+            canvas.toBlob((blob) => resolve(blob), type, quality);
+        });
+    }
+
+    async function compressImageFile(file) {
+        const img = await loadImageFromFile(file);
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+
+        if (!width || !height) {
+            return file;
+        }
+
+        // Scale down proportionally if exceeding MAX_IMAGE_DIMENSION
+        if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
+            if (width >= height) {
+                height = Math.round((height * MAX_IMAGE_DIMENSION) / width);
+                width = MAX_IMAGE_DIMENSION;
+            } else {
+                width = Math.round((width * MAX_IMAGE_DIMENSION) / height);
+                height = MAX_IMAGE_DIMENSION;
+            }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const qualities = [0.76, 0.65, 0.55];
+        let bestBlob = null;
+
+        for (let i = 0; i < qualities.length; i++) {
+            const blob = await canvasToBlob(canvas, 'image/jpeg', qualities[i]);
+            if (!blob) continue;
+            bestBlob = blob;
+            if (blob.size <= TARGET_IMAGE_BYTES) {
+                break;
+            }
+        }
+
+        // Second pass at 1024px max dimension if still noticeably larger than target
+        if (bestBlob && bestBlob.size > TARGET_IMAGE_BYTES * 1.4 && Math.max(width, height) > 1024) {
+            const scale = 1024 / Math.max(width, height);
+            const smallCanvas = document.createElement('canvas');
+            smallCanvas.width = Math.max(1, Math.round(width * scale));
+            smallCanvas.height = Math.max(1, Math.round(height * scale));
+            const smallCtx = smallCanvas.getContext('2d');
+            smallCtx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
+
+            const smallerBlob = await canvasToBlob(smallCanvas, 'image/jpeg', 0.72);
+            if (smallerBlob && smallerBlob.size < bestBlob.size) {
+                bestBlob = smallerBlob;
+            }
+        }
+
+        if (!bestBlob) {
+            return file;
+        }
+
+        // If original file was already smaller and already JPEG/PNG, keep original
+        if (file.size <= bestBlob.size && (file.type === 'image/jpeg' || file.type === 'image/png')) {
+            return file;
+        }
+
+        const baseName = (file.name || 'photo').replace(/\.[^.]+$/, '');
+        return new File([bestBlob], `${baseName}.jpg`, {
+            type: 'image/jpeg',
+            lastModified: Date.now()
+        });
+    }
+
+    async function uploadCompressedPinPhotos(sb, userId, rawFiles) {
+        const uploadedUrls = [];
+
+        for (let i = 0; i < rawFiles.length; i++) {
+            const compressedFile = await compressImageFile(rawFiles[i]);
+            const fileName = `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+            const filePath = `${userId}/${fileName}`;
+
+            const { data, error } = await sb.storage
+                .from('pin-photos')
+                .upload(filePath, compressedFile, {
+                    contentType: compressedFile.type || 'image/jpeg',
+                    cacheControl: '3600',
+                    upsert: false
+                });
+
+            if (error) {
+                throw error;
+            }
+
+            const { data: publicUrlData } = sb.storage
+                .from('pin-photos')
+                .getPublicUrl(data.path);
+
+            if (publicUrlData && publicUrlData.publicUrl) {
+                uploadedUrls.push(publicUrlData.publicUrl);
+            }
+        }
+
+        return uploadedUrls;
+    }
+
+    // -------------------------------------------------------------------------
+    // Report Map & Location Picker Helpers
+    // -------------------------------------------------------------------------
+    function syncLocationLabels(title, subtitle) {
+        if (title && locTitleEl) {
+            locTitleEl.textContent = title;
+        }
+        if (subtitle && locSubEl) {
+            locSubEl.textContent = subtitle;
+        }
+    }
+
+    function applyMapState(loc, { animate = false } = {}) {
+        const map = ensureReportMiniMap();
+        if (!map || !loc) return;
+
+        const latLng = [loc.lat, loc.lng];
+        const targetZoom = loc.zoom || map.getZoom() || 15;
+
+        if (reportPinMarker) {
+            reportPinMarker.setLatLng(latLng);
+        }
+
+        if (typeof loc.accuracy === 'number' && loc.accuracy > 0 && loc.accuracy <= 500) {
+            if (!reportAccuracyCircle) {
+                reportAccuracyCircle = L.circle(latLng, {
+                    radius: loc.accuracy,
+                    color: '#1b6d24',
+                    weight: 1,
+                    opacity: 0.35,
+                    fillColor: '#a0f399',
+                    fillOpacity: 0.16,
+                    interactive: false
+                }).addTo(map);
+            } else {
+                reportAccuracyCircle.setLatLng(latLng);
+                reportAccuracyCircle.setRadius(loc.accuracy);
+            }
+        } else if (reportAccuracyCircle) {
+            map.removeLayer(reportAccuracyCircle);
+            reportAccuracyCircle = null;
+        }
+
+        map.invalidateSize({ animate: false });
+
+        if (animate) {
+            map.flyTo(latLng, targetZoom, { duration: 0.7 });
+        } else {
+            map.setView(latLng, targetZoom, { animate: false });
+        }
+    }
+
     function ensureReportMiniMap() {
         const mapEl = document.getElementById('report-mini-map');
         if (!mapEl || typeof L === 'undefined') return null;
 
         if (!reportMiniMap) {
-            const initialCoords = lastKnownUserCoords
-                ? [lastKnownUserCoords.lat, lastKnownUserCoords.lng]
-                : [29.9602, 31.2569];
+            const initialCoords = [confirmedLocation.lat, confirmedLocation.lng];
 
             reportMiniMap = L.map(mapEl, {
                 zoomControl: false,
                 attributionControl: true,
                 dragging: true,
                 scrollWheelZoom: false
-            }).setView(initialCoords, 15);
+            }).setView(initialCoords, confirmedLocation.zoom || 15);
 
             L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
                 maxZoom: 18,
@@ -678,68 +889,40 @@ function initReportViewHandlers() {
                 interactive: false
             }).addTo(reportMiniMap);
 
-            // Allow moving the pin manually by tapping/clicking on the map
             reportMiniMap.on('click', (e) => {
                 const { lat, lng } = e.latlng;
                 const title = `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E`;
                 const subtitle = 'تم تحديد الموقع يدوياً على الخريطة';
-                pendingCoords = { lat, lng, accuracy: 0, title, subtitle };
+                const currentZoom = reportMiniMap.getZoom() || 15;
 
-                setReportMapPosition(lat, lng, 0, {
-                    fly: false,
+                const nextLoc = {
+                    lat,
+                    lng,
+                    zoom: currentZoom,
+                    accuracy: 0,
                     title,
                     subtitle
-                });
+                };
+
+                if (mapContainer && mapContainer.classList.contains('is-fullscreen')) {
+                    draftLocation = { ...nextLoc };
+                } else {
+                    confirmedLocation = { ...nextLoc };
+                    if (typeof lastKnownUserCoords !== 'undefined') {
+                        lastKnownUserCoords = { lat, lng, accuracy: 0 };
+                    }
+                    hasManualLocation = true;
+                    syncLocationLabels(title, subtitle);
+                }
+
+                applyMapState(nextLoc, { animate: false });
             });
         }
 
         return reportMiniMap;
     }
 
-    function setReportMapPosition(lat, lng, accuracy = 0, { fly = true, zoom = 15, title = '', subtitle = '' } = {}) {
-        const map = ensureReportMiniMap();
-        if (!map) return;
-
-        const latLng = [lat, lng];
-        if (reportPinMarker) {
-            reportPinMarker.setLatLng(latLng);
-        }
-
-        if (typeof accuracy === 'number' && accuracy > 0 && accuracy <= 500) {
-            if (!reportAccuracyCircle) {
-                reportAccuracyCircle = L.circle(latLng, {
-                    radius: accuracy,
-                    color: '#1b6d24',
-                    weight: 1,
-                    opacity: 0.35,
-                    fillColor: '#a0f399',
-                    fillOpacity: 0.16,
-                    interactive: false
-                }).addTo(map);
-            } else {
-                reportAccuracyCircle.setLatLng(latLng);
-                reportAccuracyCircle.setRadius(accuracy);
-            }
-        } else if (reportAccuracyCircle) {
-            map.removeLayer(reportAccuracyCircle);
-            reportAccuracyCircle = null;
-        }
-
-        if (fly) {
-            map.flyTo(latLng, zoom, { duration: 0.8 });
-        } else {
-            map.setView(latLng, map.getZoom() || zoom);
-        }
-
-        if (title && locTitleEl) {
-            locTitleEl.textContent = title;
-        }
-        if (subtitle && locSubEl) {
-            locSubEl.textContent = subtitle;
-        }
-    }
-
-    function locateForReport({ showErrorFeedback = true } = {}) {
+    function locateForReport({ showErrorFeedback = true, targetMode = 'confirmed' } = {}) {
         ensureReportMiniMap();
 
         if (!('geolocation' in navigator)) {
@@ -769,16 +952,29 @@ function initReportViewHandlers() {
                 const roundedAccuracy = Math.max(1, Math.round(accuracy || 5));
                 const title = `${latitude.toFixed(4)}° N, ${longitude.toFixed(4)}° E`;
                 const subtitle = `تم تحديث الموقع الحالي (دقة ${toArabicDigits(roundedAccuracy)} أمتار)`;
+                const currentZoom = reportMiniMap ? (reportMiniMap.getZoom() || 15) : 15;
 
-                lastKnownUserCoords = { lat: latitude, lng: longitude, accuracy };
-                pendingCoords = { lat: latitude, lng: longitude, accuracy, title, subtitle };
+                if (typeof lastKnownUserCoords !== 'undefined') {
+                    lastKnownUserCoords = { lat: latitude, lng: longitude, accuracy };
+                }
 
-                setReportMapPosition(latitude, longitude, accuracy, {
-                    fly: true,
-                    zoom: 15,
+                const freshLoc = {
+                    lat: latitude,
+                    lng: longitude,
+                    zoom: currentZoom,
+                    accuracy,
                     title,
                     subtitle
-                });
+                };
+
+                if (targetMode === 'draft') {
+                    draftLocation = { ...freshLoc };
+                } else {
+                    confirmedLocation = { ...freshLoc };
+                    syncLocationLabels(title, subtitle);
+                }
+
+                applyMapState(freshLoc, { animate: true });
             },
             (err) => {
                 isFetchingReportLocation = false;
@@ -789,12 +985,8 @@ function initReportViewHandlers() {
 
                 console.warn('Report view geolocation error:', err.message);
 
-                if (lastKnownUserCoords) {
-                    setReportMapPosition(lastKnownUserCoords.lat, lastKnownUserCoords.lng, lastKnownUserCoords.accuracy || 0, {
-                        fly: true,
-                        zoom: 15
-                    });
-                }
+                const fallbackLoc = targetMode === 'draft' && draftLocation ? draftLocation : confirmedLocation;
+                applyMapState(fallbackLoc, { animate: false });
 
                 if (showErrorFeedback) {
                     setReportFeedback('تعذر الحصول على إحداثيات GPS؛ تم الإبقاء على الموقع الحالي.');
@@ -812,66 +1004,181 @@ function initReportViewHandlers() {
         const map = ensureReportMiniMap();
         if (!map || !mapContainer) return;
 
-        const currentLatLng = reportPinMarker ? reportPinMarker.getLatLng() : map.getCenter();
-        previousLocationSnapshot = {
-            lat: currentLatLng.lat,
-            lng: currentLatLng.lng,
-            accuracy: reportAccuracyCircle ? reportAccuracyCircle.getRadius() : 0,
-            title: locTitleEl ? locTitleEl.textContent : '',
-            subtitle: locSubEl ? locSubEl.textContent : ''
+        draftLocation = {
+            ...confirmedLocation,
+            zoom: map.getZoom() || confirmedLocation.zoom || 15
         };
-        pendingCoords = { ...previousLocationSnapshot };
 
         document.body.classList.add('report-map-fullscreen');
         mapContainer.classList.add('is-fullscreen');
         if (pickerBar) pickerBar.hidden = false;
 
-        locateForReport({ showErrorFeedback: false });
-
-        setTimeout(() => {
-            map.invalidateSize();
-        }, 150);
+        requestAnimationFrame(() => {
+            applyMapState(draftLocation, { animate: false });
+            setTimeout(() => {
+                if (reportMiniMap && draftLocation) {
+                    reportMiniMap.invalidateSize({ animate: false });
+                    reportMiniMap.setView([draftLocation.lat, draftLocation.lng], draftLocation.zoom || 15, { animate: false });
+                }
+            }, 120);
+        });
     }
 
     function closeFullscreenMapPicker({ commit }) {
         const map = ensureReportMiniMap();
         if (!mapContainer) return;
 
-        if (!commit && previousLocationSnapshot) {
-            setReportMapPosition(
-                previousLocationSnapshot.lat,
-                previousLocationSnapshot.lng,
-                previousLocationSnapshot.accuracy,
-                {
-                    fly: false,
-                    title: previousLocationSnapshot.title,
-                    subtitle: previousLocationSnapshot.subtitle
-                }
-            );
-        } else if (commit && pendingCoords) {
-            lastKnownUserCoords = {
-                lat: pendingCoords.lat,
-                lng: pendingCoords.lng,
-                accuracy: pendingCoords.accuracy || 0
+        if (commit && draftLocation) {
+            confirmedLocation = {
+                ...draftLocation,
+                zoom: map ? (map.getZoom() || draftLocation.zoom || 15) : (draftLocation.zoom || 15)
             };
-            if (pendingCoords.title && locTitleEl) {
-                locTitleEl.textContent = pendingCoords.title;
+            if (typeof lastKnownUserCoords !== 'undefined') {
+                lastKnownUserCoords = {
+                    lat: confirmedLocation.lat,
+                    lng: confirmedLocation.lng,
+                    accuracy: confirmedLocation.accuracy || 0
+                };
             }
-            if (pendingCoords.subtitle && locSubEl) {
-                locSubEl.textContent = pendingCoords.subtitle;
-            }
+            hasManualLocation = true;
+            syncLocationLabels(confirmedLocation.title, confirmedLocation.subtitle);
         }
 
         mapContainer.classList.remove('is-fullscreen');
         document.body.classList.remove('report-map-fullscreen');
         if (pickerBar) pickerBar.hidden = true;
-        previousLocationSnapshot = null;
-        pendingCoords = null;
+        draftLocation = null;
 
-        if (map) {
+        requestAnimationFrame(() => {
+            applyMapState(confirmedLocation, { animate: false });
             setTimeout(() => {
-                map.invalidateSize();
-            }, 150);
+                if (reportMiniMap) {
+                    reportMiniMap.invalidateSize({ animate: false });
+                    reportMiniMap.setView([confirmedLocation.lat, confirmedLocation.lng], confirmedLocation.zoom || 15, { animate: false });
+                }
+            }, 120);
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // Previous Reports ("بلاغاتي السابقة") Rendering & Supabase Sync
+    // -------------------------------------------------------------------------
+    function getStatusMeta(status) {
+        if (status === 'completed') {
+            return {
+                label: 'مكتمل',
+                stepIndex: 3,
+                lineClass: 'is-completed'
+            };
+        }
+        if (status === 'in_progress') {
+            return {
+                label: 'قيد العمل',
+                stepIndex: 2,
+                lineClass: ''
+            };
+        }
+        return {
+            label: 'مشكلة مُبلَّغ عنها',
+            stepIndex: 0,
+            lineClass: 'is-submitted'
+        };
+    }
+
+    function updateActiveBadgeCount() {
+        if (!activeBadge) return;
+        activeBadge.textContent = `بلاغ نشط (${toArabicDigits(activeReportCount)})`;
+    }
+
+    function createTrackingCard(pin) {
+        const meta = getStatusMeta(pin.status);
+        const shortId = pin.id ? `#PIN-${String(pin.id).slice(0, 6).toUpperCase()}` : '#PIN-NEW';
+        const locLabel = pin.location_label || `${Number(pin.latitude).toFixed(4)}° N, ${Number(pin.longitude).toFixed(4)}° E`;
+        const noteText = `${escapeHtml(locLabel)}: ${escapeHtml(pin.description || '')}`;
+
+        const card = document.createElement('div');
+        card.className = 'tracking-item-card';
+        card.dataset.pinId = pin.id || '';
+
+        const stepStates = [
+            { label: 'مشكلة', icon: 'warning' },
+            { label: 'قيد المراجعة', icon: 'search' },
+            { label: 'قيد العمل', icon: 'engineering' },
+            { label: 'مكتمل', icon: 'check_circle' }
+        ];
+
+        const timelineStepsHtml = stepStates.map((st, idx) => {
+            const isCompleted = idx < meta.stepIndex;
+            const isActive = idx === meta.stepIndex;
+            const cls = ['timeline-step'];
+            if (isCompleted) cls.push('completed');
+            if (isActive) cls.push('active');
+
+            const dotContent = isCompleted
+                ? '<span class="material-symbols-outlined icon-sm">check</span>'
+                : (isActive ? '<span class="inner-dot"></span>' : `<span class="material-symbols-outlined icon-sm">${st.icon}</span>`);
+
+            return `
+                <div class="${cls.join(' ')}">
+                    <div class="step-dot${isActive ? ' active-dot' : ''}">${dotContent}</div>
+                    <span class="timeline-label${isActive ? ' active-label' : ''}">${st.label}</span>
+                </div>
+            `;
+        }).join('');
+
+        card.innerHTML = `
+            <div class="tracking-item-top">
+                <div>
+                    <span class="tracking-id">بلاغ رقم ${escapeHtml(shortId)}</span>
+                    <h3 class="tracking-title">${escapeHtml(pin.title || '')}</h3>
+                </div>
+                <span class="status-pill-progress">${escapeHtml(meta.label)}</span>
+            </div>
+            <div class="timeline-container">
+                <div class="timeline-line-bg"></div>
+                <div class="timeline-line-active ${meta.lineClass}"></div>
+                ${timelineStepsHtml}
+            </div>
+            <div class="timeline-note">
+                <span class="material-symbols-outlined text-secondary icon-sm">verified</span>
+                <span>${noteText}</span>
+            </div>
+        `;
+
+        return card;
+    }
+
+    async function loadUserPinsFromSupabase() {
+        const sb = getSupabaseClient();
+        if (!sb || !trackingList) return;
+
+        try {
+            const { data: { user } } = await sb.auth.getUser();
+            if (!user) return;
+
+            const { data, error } = await sb
+                .from('pins')
+                .select('id, created_at, title, description, latitude, longitude, location_label, status, photo_urls')
+                .eq('user_id', user.id)
+                .order('created_at', { ascending: false })
+                .limit(25);
+
+            if (error) {
+                console.warn('Failed to load user pins:', error.message);
+                return;
+            }
+
+            trackingList.innerHTML = '';
+            const rows = Array.isArray(data) ? data : [];
+            rows.forEach((pin) => {
+                trackingList.appendChild(createTrackingCard(pin));
+            });
+
+            activeReportCount = rows.filter((p) => p.status !== 'completed').length;
+            updateActiveBadgeCount();
+            hasLoadedUserPins = true;
+        } catch (err) {
+            console.warn('Error loading pins from Supabase:', err);
         }
     }
 
@@ -879,20 +1186,33 @@ function initReportViewHandlers() {
         const map = ensureReportMiniMap();
         if (map) {
             setTimeout(() => {
-                map.invalidateSize();
-                if (!hasAutoCenteredReportMap) {
+                map.invalidateSize({ animate: false });
+
+                if (!hasManualLocation && !hasAutoCenteredReportMap) {
                     hasAutoCenteredReportMap = true;
-                    if (lastKnownUserCoords) {
-                        setReportMapPosition(lastKnownUserCoords.lat, lastKnownUserCoords.lng, lastKnownUserCoords.accuracy || 0, {
-                            fly: false,
+                    if (typeof lastKnownUserCoords !== 'undefined' && lastKnownUserCoords) {
+                        const title = `${lastKnownUserCoords.lat.toFixed(4)}° N, ${lastKnownUserCoords.lng.toFixed(4)}° E`;
+                        const subtitle = 'الموقع الحالي على الخريطة';
+                        confirmedLocation = {
+                            lat: lastKnownUserCoords.lat,
+                            lng: lastKnownUserCoords.lng,
                             zoom: 15,
-                            title: `${lastKnownUserCoords.lat.toFixed(4)}° N, ${lastKnownUserCoords.lng.toFixed(4)}° E`,
-                            subtitle: 'الموقع الحالي على الخريطة'
-                        });
+                            accuracy: lastKnownUserCoords.accuracy || 0,
+                            title,
+                            subtitle
+                        };
+                        syncLocationLabels(title, subtitle);
                     }
-                    locateForReport({ showErrorFeedback: false });
+                    applyMapState(confirmedLocation, { animate: false });
+                    locateForReport({ showErrorFeedback: false, targetMode: 'confirmed' });
+                } else {
+                    applyMapState(confirmedLocation, { animate: false });
                 }
-            }, 200);
+            }, 180);
+        }
+
+        if (!hasLoadedUserPins) {
+            loadUserPinsFromSupabase();
         }
     }
 
@@ -900,31 +1220,50 @@ function initReportViewHandlers() {
     const viewObserver = new MutationObserver(() => {
         if (reportView.classList.contains('active-view')) {
             refreshReportViewLayout();
+        } else if (mapContainer && mapContainer.classList.contains('is-fullscreen')) {
+            closeFullscreenMapPicker({ commit: false });
         }
     });
     viewObserver.observe(reportView, { attributes: true, attributeFilter: ['class'] });
 
     window.addEventListener('resize', () => {
         if (reportView.classList.contains('active-view') && reportMiniMap) {
-            reportMiniMap.invalidateSize();
+            reportMiniMap.invalidateSize({ animate: false });
+            const activeLoc = (mapContainer && mapContainer.classList.contains('is-fullscreen') && draftLocation)
+                ? draftLocation
+                : confirmedLocation;
+            if (activeLoc) {
+                reportMiniMap.setView([activeLoc.lat, activeLoc.lng], activeLoc.zoom || reportMiniMap.getZoom() || 15, { animate: false });
+            }
         }
     });
 
-    function setReportFeedback(message, variant = 'error') {
-        if (!feedbackEl) return;
-        feedbackEl.classList.remove('is-visible', 'is-error', 'is-success');
-        if (!message) {
-            feedbackEl.textContent = '';
-            return;
-        }
-        feedbackEl.textContent = message;
-        feedbackEl.classList.add('is-visible', variant === 'success' ? 'is-success' : 'is-error');
-    }
-
+    // -------------------------------------------------------------------------
+    // Photo Thumbnails & File State Helpers
+    // -------------------------------------------------------------------------
     function updateDescCounter() {
         if (!descTextarea || !descCounter) return;
         const len = descTextarea.value.length;
         descCounter.textContent = `${toArabicDigits(len)} / ${toArabicDigits(300)}`;
+    }
+
+    function getAttachedFiles() {
+        if (!thumbnailsStrip) return [];
+        const boxes = Array.from(thumbnailsStrip.querySelectorAll('.thumb-preview-box'));
+        return boxes.map((box) => thumbnailFileMap.get(box)).filter(Boolean);
+    }
+
+    function clearAttachedPhotos() {
+        if (!thumbnailsStrip) return;
+        const boxes = Array.from(thumbnailsStrip.querySelectorAll('.thumb-preview-box'));
+        boxes.forEach((box) => {
+            const img = box.querySelector('img');
+            if (img && img.dataset.objectUrl) {
+                URL.revokeObjectURL(img.dataset.objectUrl);
+            }
+            box.remove();
+        });
+        syncThumbnailsUI();
     }
 
     function syncThumbnailsUI() {
@@ -974,10 +1313,14 @@ function initReportViewHandlers() {
         });
     }
 
-    function appendThumbnailPreview(src, altText, objectUrl = '') {
+    function appendThumbnailPreview(src, altText, fileObj, objectUrl = '') {
         if (!thumbnailsStrip) return;
         const box = document.createElement('div');
         box.className = 'thumb-preview-box';
+
+        if (fileObj) {
+            thumbnailFileMap.set(box, fileObj);
+        }
 
         const img = document.createElement('img');
         img.src = src;
@@ -1015,7 +1358,6 @@ function initReportViewHandlers() {
         photoInput.click();
     }
 
-    // Initialize empty state for thumbnails
     if (thumbnailsStrip) {
         thumbnailsStrip.querySelectorAll('.thumb-delete-btn').forEach(bindDeleteButton);
         syncThumbnailsUI();
@@ -1071,12 +1413,12 @@ function initReportViewHandlers() {
                     setReportFeedback('يرجى اختيار صور بصيغة JPG أو PNG فقط.');
                     return;
                 }
-                if (file.size > MAX_FILE_SIZE_BYTES) {
-                    setReportFeedback('حجم الصورة يجب ألا يتجاوز 10 ميغابايت.');
+                if (file.size > MAX_RAW_FILE_SIZE_BYTES) {
+                    setReportFeedback('حجم الصورة الأصلية يجب ألا يتجاوز 10 ميغابايت.');
                     return;
                 }
                 const url = URL.createObjectURL(file);
-                appendThumbnailPreview(url, file.name, url);
+                appendThumbnailPreview(url, file.name, file, url);
             });
         });
     }
@@ -1101,7 +1443,6 @@ function initReportViewHandlers() {
         });
     }
 
-    // Description character counter
     if (descTextarea) {
         descTextarea.addEventListener('input', () => {
             updateDescCounter();
@@ -1114,19 +1455,25 @@ function initReportViewHandlers() {
         titleInput.addEventListener('input', () => setReportFeedback(''));
     }
 
-    // Submit report and append to "بلاغاتي السابقة"
+    // -------------------------------------------------------------------------
+    // Submit Report: Compress + Upload to Storage + Insert into public.pins
+    // -------------------------------------------------------------------------
     if (reportForm) {
-        reportForm.addEventListener('submit', (e) => {
+        reportForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             setReportFeedback('');
 
-            const photoCount = thumbnailsStrip ? thumbnailsStrip.querySelectorAll('.thumb-preview-box').length : 0;
+            const attachedFiles = getAttachedFiles();
             const titleVal = titleInput ? titleInput.value.trim() : '';
             const descVal = descTextarea ? descTextarea.value.trim() : '';
-            const locationText = locTitleEl ? locTitleEl.textContent.trim() : 'وادي دجلة, المعادي';
+            const locationText = locTitleEl ? locTitleEl.textContent.trim() : confirmedLocation.title;
 
-            if (photoCount < 1) {
+            if (attachedFiles.length < 1) {
                 setReportFeedback('يرجى إرفاق صورة واحدة على الأقل لتوثيق الموقع.');
+                return;
+            }
+            if (attachedFiles.length > MAX_PHOTOS) {
+                setReportFeedback(`الحد الأقصى للصور هو ${toArabicDigits(MAX_PHOTOS)} صور.`);
                 return;
             }
             if (!titleVal) {
@@ -1140,61 +1487,73 @@ function initReportViewHandlers() {
                 return;
             }
 
-            setButtonLoading(submitBtn, true, 'جارٍ إرسال البلاغ...');
-
-            const reportCode = `#GRN-${nextReportNumber++}`;
-            const noteSummary = `${escapeHtml(locationText)}: ${escapeHtml(descVal)}`;
-
-            if (trackingList) {
-                const newItem = document.createElement('div');
-                newItem.className = 'tracking-item-card';
-                newItem.innerHTML = `
-                    <div class="tracking-item-top">
-                        <div>
-                            <span class="tracking-id">بلاغ رقم ${escapeHtml(reportCode)}</span>
-                            <h3 class="tracking-title">${escapeHtml(titleVal)}</h3>
-                        </div>
-                        <span class="status-pill-progress">تم الإرسال</span>
-                    </div>
-                    <div class="timeline-container">
-                        <div class="timeline-line-bg"></div>
-                        <div class="timeline-line-active is-submitted"></div>
-                        <div class="timeline-step active">
-                            <div class="step-dot active-dot"><span class="inner-dot"></span></div>
-                            <span class="timeline-label active-label">تم الإرسال</span>
-                        </div>
-                        <div class="timeline-step">
-                            <div class="step-dot"><span class="material-symbols-outlined icon-sm">pending</span></div>
-                            <span class="timeline-label">قيد المراجعة</span>
-                        </div>
-                        <div class="timeline-step">
-                            <div class="step-dot"><span class="material-symbols-outlined icon-sm">pending</span></div>
-                            <span class="timeline-label">قيد العمل</span>
-                        </div>
-                        <div class="timeline-step">
-                            <div class="step-dot"><span class="material-symbols-outlined icon-sm">pending</span></div>
-                            <span class="timeline-label">مكتمل</span>
-                        </div>
-                    </div>
-                    <div class="timeline-note">
-                        <span class="material-symbols-outlined text-secondary icon-sm">verified</span>
-                        <span>${noteSummary}</span>
-                    </div>
-                `;
-                trackingList.prepend(newItem);
+            const sb = getSupabaseClient();
+            if (!sb) {
+                setReportFeedback('تعذر الاتصال بخدمة Supabase. تأكد من تهيئة العميل.');
+                return;
             }
 
-            activeReportCount += 1;
-            if (activeBadge) {
-                activeBadge.textContent = `بلاغ نشط (${toArabicDigits(activeReportCount)})`;
+            const { data: { user }, error: authError } = await sb.auth.getUser();
+            if (authError || !user) {
+                setReportFeedback('يرجى تسجيل الدخول أولاً لإرسال البلاغ.');
+                return;
             }
 
-            if (titleInput) titleInput.value = '';
-            if (descTextarea) descTextarea.value = '';
-            updateDescCounter();
+            if (typeof setButtonLoading === 'function') {
+                setButtonLoading(submitBtn, true, 'جارٍ ضغط الصور وإرسال البلاغ...');
+            } else if (submitBtn) {
+                submitBtn.disabled = true;
+            }
 
-            setButtonLoading(submitBtn, false);
-            setReportFeedback(`تم إرسال البلاغ بنجاح برقم ${reportCode} وإضافته إلى بلاغاتك السابقة.`, 'success');
+            try {
+                const photoUrls = await uploadCompressedPinPhotos(sb, user.id, attachedFiles);
+
+                const pinPayload = {
+                    user_id: user.id,
+                    title: titleVal,
+                    description: descVal,
+                    latitude: confirmedLocation.lat,
+                    longitude: confirmedLocation.lng,
+                    accuracy_m: confirmedLocation.accuracy || null,
+                    location_label: locationText,
+                    status: 'problem',
+                    photo_urls: photoUrls
+                };
+
+                const { data: insertedPin, error: insertError } = await sb
+                    .from('pins')
+                    .insert(pinPayload)
+                    .select()
+                    .single();
+
+                if (insertError) {
+                    throw insertError;
+                }
+
+                const savedPin = insertedPin || pinPayload;
+                if (trackingList) {
+                    trackingList.prepend(createTrackingCard(savedPin));
+                }
+
+                activeReportCount += 1;
+                updateActiveBadgeCount();
+
+                if (titleInput) titleInput.value = '';
+                if (descTextarea) descTextarea.value = '';
+                clearAttachedPhotos();
+                updateDescCounter();
+
+                setReportFeedback('تم إرسال البلاغ وحفظه بنجاح.', 'success');
+            } catch (err) {
+                console.error('Report submission failed:', err);
+                setReportFeedback(err.message || 'حدث خطأ أثناء رفع الصور أو حفظ البلاغ.');
+            } finally {
+                if (typeof setButtonLoading === 'function') {
+                    setButtonLoading(submitBtn, false);
+                } else if (submitBtn) {
+                    submitBtn.disabled = false;
+                }
+            }
         });
     }
 }
