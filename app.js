@@ -2289,72 +2289,425 @@ function registerServiceWorker() {
 }
 
 /**
- * Initialize Interactive Leaflet Map
+ * Initialize Interactive Leaflet Map (Dynamic 2km Radius + Bottom Sheet)
  */
 function initLeafletMap() {
-    // Maadi, Cairo Coordinates
-    const maadiLat = 29.9602;
-    const maadiLng = 31.2569;
+    const defaultLat = 29.9602;
+    const defaultLng = 31.2569;
+    const RADIUS_METERS = 2000;
 
-    // Initialize map
     mapInstance = L.map('leaflet-map-canvas', {
         zoomControl: false,
         attributionControl: true
-    }).setView([maadiLat, maadiLng], 14);
+    }).setView([defaultLat, defaultLng], 15);
 
-    // Esri Topo Map Layer
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
         maxZoom: 18,
         attribution: 'Tiles &copy; Esri'
     }).addTo(mapInstance);
 
-    // Custom Markers Data
-    const locations = [
-        {
-            title: "حديقة الحي السابع - المعادي",
-            lat: 29.9602,
-            lng: 31.2569,
-            type: "tertiary",
-            label: "قيد التطوير",
-            icon: "energy_savings_leaf"
-        },
-        {
-            title: "ممشى دجلة الأخضر",
-            lat: 29.9680,
-            lng: 31.2650,
-            type: "secondary",
-            label: "ممشى دجلة الأخضر",
-            icon: "park"
-        },
-        {
-            title: "أشجار جافة - شارع 9",
-            lat: 29.9540,
-            lng: 31.2500,
-            type: "error",
-            label: "أشجار جافة",
-            icon: "warning"
-        }
-    ];
+    const pinsLayerGroup = L.layerGroup().addTo(mapInstance);
+    const markerById = new Map();
+    const pinMetaById = new Map();
 
-    // Add Custom Markers to Map
-    locations.forEach(loc => {
-        const markerHtml = `
+    let lastFetchCenter = null;
+    let mapMoveDebounceTimer = null;
+    let activePinId = null;
+
+    // Bottom sheet DOM references
+    const bottomSheet = document.getElementById('map-bottom-sheet');
+    const dragZone = document.getElementById('sheet-drag-zone');
+    const sheetLoading = document.getElementById('sheet-loading');
+    const sheetBody = document.getElementById('sheet-body');
+    const sheetPhotosStrip = document.getElementById('sheet-photos-strip');
+    const sheetStatusChip = document.getElementById('sheet-status-chip');
+    const sheetDistance = document.getElementById('sheet-distance');
+    const sheetTitle = document.getElementById('sheet-title');
+    const sheetDescription = document.getElementById('sheet-description');
+    const sheetFeedback = document.getElementById('sheet-feedback');
+    const acceptBtn = document.getElementById('btn-sheet-accept');
+
+    function haversineMeters(lat1, lng1, lat2, lng2) {
+        const toRad = (deg) => (deg * Math.PI) / 180;
+        const R = 6371000;
+        const dLat = toRad(lat2 - lat1);
+        const dLng = toRad(lng2 - lng1);
+        const a =
+            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+            Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function getPinVisualConfig(status) {
+        if (status === 'completed') {
+            return {
+                bubbleClass: 'bubble-secondary',
+                chipClass: 'chip-completed',
+                label: 'مكتمل',
+                icon: 'check_circle'
+            };
+        }
+        if (status === 'in_progress') {
+            return {
+                bubbleClass: 'bubble-tertiary',
+                chipClass: 'chip-tertiary',
+                label: 'قيد العمل',
+                icon: 'engineering'
+            };
+        }
+        return {
+            bubbleClass: 'bubble-error',
+            chipClass: 'chip-problem',
+            label: 'مشكلة مُبلَّغ عنها',
+            icon: 'warning'
+        };
+    }
+
+    function buildPinIcon(status) {
+        const cfg = getPinVisualConfig(status);
+        const html = `
             <div class="marker-pin-wrapper">
-                <div class="marker-label label-${loc.type}">${loc.label}</div>
-                <div class="marker-bubble bubble-${loc.type}">
-                    <span class="material-symbols-outlined icon-sm">${loc.icon}</span>
+                <div class="marker-bubble ${cfg.bubbleClass}">
+                    <span class="material-symbols-outlined icon-sm">${cfg.icon}</span>
                 </div>
             </div>
         `;
-
-        const customIcon = L.divIcon({
-            html: markerHtml,
+        return L.divIcon({
+            html,
             className: 'custom-leaflet-marker',
-            iconSize: [80, 50],
-            iconAnchor: [40, 45]
+            iconSize: [36, 36],
+            iconAnchor: [18, 34]
+        });
+    }
+
+    function setSheetFeedback(msg, type = 'error') {
+        if (!sheetFeedback) return;
+        sheetFeedback.classList.remove('is-visible', 'is-error', 'is-success');
+        if (!msg) {
+            sheetFeedback.textContent = '';
+            return;
+        }
+        sheetFeedback.textContent = msg;
+        sheetFeedback.classList.add('is-visible', type === 'success' ? 'is-success' : 'is-error');
+    }
+
+    function openBottomSheet() {
+        if (!bottomSheet) return;
+        bottomSheet.style.transform = '';
+        bottomSheet.classList.add('is-open');
+        bottomSheet.setAttribute('aria-hidden', 'false');
+    }
+
+    function closeBottomSheet() {
+        if (!bottomSheet) return;
+        bottomSheet.style.transform = '';
+        bottomSheet.classList.remove('is-open', 'is-dragging');
+        bottomSheet.setAttribute('aria-hidden', 'true');
+        activePinId = null;
+        setSheetFeedback('');
+    }
+
+    // Drag-down gesture on bottom sheet handle
+    if (dragZone && bottomSheet) {
+        let startY = 0;
+        let currentDeltaY = 0;
+        let isDragging = false;
+
+        dragZone.addEventListener('pointerdown', (e) => {
+            if (!bottomSheet.classList.contains('is-open')) return;
+            isDragging = true;
+            startY = e.clientY;
+            currentDeltaY = 0;
+            bottomSheet.classList.add('is-dragging');
+            dragZone.setPointerCapture(e.pointerId);
         });
 
-        L.marker([loc.lat, loc.lng], { icon: customIcon }).addTo(mapInstance);
+        dragZone.addEventListener('pointermove', (e) => {
+            if (!isDragging) return;
+            const delta = e.clientY - startY;
+            currentDeltaY = Math.max(0, delta); // Only allow dragging downward
+            bottomSheet.style.transform = `translateY(${currentDeltaY}px)`;
+        });
+
+        const endDrag = (e) => {
+            if (!isDragging) return;
+            isDragging = false;
+            bottomSheet.classList.remove('is-dragging');
+            if (dragZone.hasPointerCapture(e.pointerId)) {
+                dragZone.releasePointerCapture(e.pointerId);
+            }
+
+            if (currentDeltaY > 80) {
+                closeBottomSheet();
+            } else {
+                bottomSheet.style.transform = '';
+            }
+        };
+
+        dragZone.addEventListener('pointerup', endDrag);
+        dragZone.addEventListener('pointercancel', endDrag);
+    }
+
+    // Clicking empty map area also closes the sheet
+    mapInstance.on('click', () => {
+        if (bottomSheet && bottomSheet.classList.contains('is-open')) {
+            closeBottomSheet();
+        }
+    });
+
+    function syncAcceptButtonState(status) {
+        if (!acceptBtn) return;
+        if (status === 'in_progress') {
+            acceptBtn.disabled = true;
+            acceptBtn.innerHTML = `
+                <span class="material-symbols-outlined icon-sm">engineering</span>
+                <span>قيد العمل حالياً</span>
+            `;
+        } else if (status === 'completed') {
+            acceptBtn.disabled = true;
+            acceptBtn.innerHTML = `
+                <span class="material-symbols-outlined icon-sm">check_circle</span>
+                <span>تم حل المشكلة</span>
+            `;
+        } else {
+            acceptBtn.disabled = false;
+            acceptBtn.innerHTML = `
+                <span class="material-symbols-outlined icon-sm">engineering</span>
+                <span>قبول والبدء في العمل</span>
+            `;
+        }
+    }
+
+    function renderStatusChip(status) {
+        if (!sheetStatusChip) return;
+        const cfg = getPinVisualConfig(status);
+        sheetStatusChip.className = `status-chip ${cfg.chipClass}`;
+        sheetStatusChip.innerHTML = `
+            <span class="material-symbols-outlined icon-sm">${cfg.icon}</span>
+            <span>${cfg.label}</span>
+        `;
+    }
+
+    async function renderPinPhotos(sb, photoUrls) {
+        if (!sheetPhotosStrip) return;
+        sheetPhotosStrip.innerHTML = '';
+        sheetPhotosStrip.classList.remove('single-photo');
+
+        const urls = Array.isArray(photoUrls) ? photoUrls.filter(Boolean) : [];
+        if (urls.length === 0) return;
+
+        if (urls.length === 1) {
+            sheetPhotosStrip.classList.add('single-photo');
+        }
+
+        for (const rawUrl of urls) {
+            const img = document.createElement('img');
+            img.className = 'sheet-photo-item';
+            img.alt = 'صورة البلاغ';
+            img.loading = 'lazy';
+            sheetPhotosStrip.appendChild(img);
+
+            // Download via Supabase Storage if it's a storage path/URL, fallback to direct URL
+            try {
+                const marker = '/pin-photos/';
+                const idx = rawUrl.indexOf(marker);
+                if (idx !== -1) {
+                    const storagePath = decodeURIComponent(rawUrl.slice(idx + marker.length).split('?')[0]);
+                    const { data: blob, error } = await sb.storage.from('pin-photos').download(storagePath);
+                    if (!error && blob) {
+                        img.src = URL.createObjectURL(blob);
+                        continue;
+                    }
+                }
+            } catch (err) {
+                console.warn('Storage blob download fallback to public URL:', err);
+            }
+
+            img.src = rawUrl;
+        }
+    }
+
+    async function handlePinClick(pinId) {
+        const sb = initSupabaseClient();
+        if (!sb) return;
+
+        activePinId = pinId;
+        setSheetFeedback('');
+        if (sheetLoading) sheetLoading.hidden = false;
+        if (sheetBody) sheetBody.hidden = true;
+        openBottomSheet();
+
+        try {
+            const { data: pin, error } = await sb
+                .from('pins')
+                .select('id, title, description, status, photo_urls, latitude, longitude')
+                .eq('id', pinId)
+                .single();
+
+            if (error || !pin) {
+                throw error || new Error('تعذر تحميل بيانات البلاغ.');
+            }
+
+            // Guard in case user clicked another pin or closed the sheet while fetching
+            if (activePinId !== pinId) return;
+
+            renderStatusChip(pin.status);
+            syncAcceptButtonState(pin.status);
+
+            if (sheetTitle) sheetTitle.textContent = pin.title || 'بلاغ بيئي';
+            if (sheetDescription) sheetDescription.textContent = pin.description || 'لا يوجد وصف متاح.';
+
+            if (sheetDistance) {
+                if (lastKnownUserCoords && typeof pin.latitude === 'number' && typeof pin.longitude === 'number') {
+                    const meters = haversineMeters(
+                        lastKnownUserCoords.lat,
+                        lastKnownUserCoords.lng,
+                        pin.latitude,
+                        pin.longitude
+                    );
+                    const distLabel = meters < 1000
+                        ? `${Math.round(meters)} م`
+                        : `${(meters / 1000).toFixed(1)} كم`;
+                    sheetDistance.innerHTML = `<span class="material-symbols-outlined icon-sm">navigation</span> ${distLabel}`;
+                } else {
+                    sheetDistance.textContent = '';
+                }
+            }
+
+            await renderPinPhotos(sb, pin.photo_urls);
+
+            if (sheetLoading) sheetLoading.hidden = true;
+            if (sheetBody) sheetBody.hidden = false;
+        } catch (err) {
+            console.error('Failed to load pin details:', err);
+            if (sheetLoading) sheetLoading.hidden = true;
+            if (sheetBody) sheetBody.hidden = false;
+            setSheetFeedback('حدث خطأ أثناء تحميل تفاصيل البلاغ.');
+        }
+    }
+
+    // "Accept" button -> marks pin status as 'in_progress'
+    if (acceptBtn) {
+        acceptBtn.addEventListener('click', async () => {
+            if (!activePinId) return;
+            const sb = initSupabaseClient();
+            if (!sb) return;
+
+            setSheetFeedback('');
+            setButtonLoading(acceptBtn, true, 'جارٍ التحديث...');
+
+            try {
+                const { data, error } = await sb
+                    .from('pins')
+                    .update({ status: 'in_progress' })
+                    .eq('id', activePinId)
+                    .select('id, status')
+                    .single();
+
+                if (error) throw error;
+
+                const newStatus = (data && data.status) || 'in_progress';
+                renderStatusChip(newStatus);
+                syncAcceptButtonState(newStatus);
+
+                // Update map marker icon immediately
+                const existingMarker = markerById.get(activePinId);
+                if (existingMarker) {
+                    existingMarker.setIcon(buildPinIcon(newStatus));
+                }
+                const cachedMeta = pinMetaById.get(activePinId);
+                if (cachedMeta) {
+                    cachedMeta.status = newStatus;
+                }
+
+                setSheetFeedback('تم قبول البلاغ وتغيير حالته إلى "قيد العمل".', 'success');
+            } catch (err) {
+                console.error('Failed to accept pin:', err);
+                setButtonLoading(acceptBtn, false);
+                setSheetFeedback('تعذر تحديث حالة البلاغ. تأكد من صلاحيات الحساب.');
+            }
+        });
+    }
+
+    // Fetch minimal pin data (id, status, latitude, longitude) within 2km of centerLat/centerLng
+    window.loadPinsAroundPoint = async function(centerLat, centerLng, { force = false } = {}) {
+        const sb = initSupabaseClient();
+        if (!sb) return;
+
+        if (!force && lastFetchCenter) {
+            const movedMeters = haversineMeters(lastFetchCenter.lat, lastFetchCenter.lng, centerLat, centerLng);
+            if (movedMeters < 250) return;
+        }
+        lastFetchCenter = { lat: centerLat, lng: centerLng };
+
+        // Bounding box ~2km around target point
+        const latDelta = 2 / 111.32;
+        const lngDelta = 2 / (111.32 * Math.max(0.1, Math.cos((centerLat * Math.PI) / 180)));
+
+        try {
+            const { data, error } = await sb
+                .from('pins')
+                .select('id, status, latitude, longitude')
+                .gte('latitude', centerLat - latDelta)
+                .lte('latitude', centerLat + latDelta)
+                .gte('longitude', centerLng - lngDelta)
+                .lte('longitude', centerLng + lngDelta)
+                .limit(100);
+
+            if (error) {
+                console.warn('Error fetching nearby pins:', error.message);
+                return;
+            }
+
+            const nearbyPins = (data || []).filter((p) => {
+                if (typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return false;
+                return haversineMeters(centerLat, centerLng, p.latitude, p.longitude) <= RADIUS_METERS;
+            });
+
+            const nextIds = new Set(nearbyPins.map((p) => p.id));
+
+            // Remove markers outside the new 2km window
+            for (const [id, marker] of markerById.entries()) {
+                if (!nextIds.has(id)) {
+                    pinsLayerGroup.removeLayer(marker);
+                    markerById.delete(id);
+                    pinMetaById.delete(id);
+                }
+            }
+
+            // Add or update markers inside the 2km window
+            nearbyPins.forEach((pin) => {
+                const prev = pinMetaById.get(pin.id);
+                if (!prev) {
+                    const marker = L.marker([pin.latitude, pin.longitude], {
+                        icon: buildPinIcon(pin.status)
+                    });
+                    marker.on('click', (e) => {
+                        L.DomEvent.stopPropagation(e);
+                        handlePinClick(pin.id);
+                    });
+                    marker.addTo(pinsLayerGroup);
+                    markerById.set(pin.id, marker);
+                    pinMetaById.set(pin.id, { ...pin });
+                } else if (prev.status !== pin.status) {
+                    const marker = markerById.get(pin.id);
+                    if (marker) marker.setIcon(buildPinIcon(pin.status));
+                    pinMetaById.set(pin.id, { ...pin });
+                }
+            });
+        } catch (err) {
+            console.warn('Unexpected error loading nearby pins:', err);
+        }
+    };
+
+    // Reload pins around the new map center whenever the user pans/scrolls the map
+    mapInstance.on('moveend', () => {
+        clearTimeout(mapMoveDebounceTimer);
+        mapMoveDebounceTimer = setTimeout(() => {
+            const center = mapInstance.getCenter();
+            window.loadPinsAroundPoint(center.lat, center.lng);
+        }, 350);
     });
 
     // Wire Up Map Controls
@@ -2364,7 +2717,7 @@ function initLeafletMap() {
 
     if (zoomInBtn) zoomInBtn.addEventListener('click', () => mapInstance.zoomIn());
     if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => mapInstance.zoomOut());
-if (recenterBtn) {
+    if (recenterBtn) {
         recenterBtn.addEventListener('click', () => {
             requestUserLocation({ forceFly: true, highAccuracy: true, zoom: 15 });
         });

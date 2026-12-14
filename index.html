@@ -328,43 +328,37 @@
                     </button>
                 </div>
 
-                <!-- Slidable Bottom Sheet Context Card -->
-                <div class="bottom-sheet">
-                    <div class="sheet-grab-handle"></div>
-                    <div class="sheet-content">
-                        <div class="sheet-thumb-wrapper">
-                            <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuD2BL83GWv6OE9SjQbPmiEJebXdKSY4TXEwDdUHUmef7S0UjlgPWtIftTuLfEZpjNvdgiWCPv8QldXwC5bydTR_70_nuRRQc75caR0RmeXk2CbseIXHi4wW08Xkjbuggs_jKSYXo4ybr97B7FRAGntBdlysshcNLbUi9oWlf32sdXoIm9QTX-W5y3Fb6_tFFq9KfLl6dgx33VGwDl0HL8Y5aqR9BKdevU5by9WfySBec8C2Pw5zUp9Y" alt="Park view" class="sheet-thumb">
-                            <div class="thumb-badge">
-                                <span class="material-symbols-outlined icon-sm">photo_camera</span>
-                                <span>12</span>
-                            </div>
-                        </div>
+                <!-- Slidable Bottom Sheet Context Card (Hidden by default) -->
+                <div class="bottom-sheet" id="map-bottom-sheet" aria-hidden="true">
+                    <div class="sheet-drag-zone" id="sheet-drag-zone">
+                        <div class="sheet-grab-handle"></div>
+                    </div>
+
+                    <div id="sheet-loading" class="sheet-loading" hidden>
+                        <span>جارٍ تحميل تفاصيل البلاغ...</span>
+                    </div>
+
+                    <div id="sheet-body" class="sheet-body-dynamic" hidden>
+                        <!-- Downloaded Pin Photos Strip -->
+                        <div class="sheet-photos-strip" id="sheet-photos-strip"></div>
+
                         <div class="sheet-info">
                             <div class="sheet-status-row">
-                                <span class="status-chip chip-tertiary">
-                                    <span class="pulse-dot warning-dot"></span>
-                                    قيد التطوير (إنجاز 65%)
-                                </span>
-                                <span class="distance-text">
-                                    <span class="material-symbols-outlined icon-sm">navigation</span>
-                                    1.2 كم
-                                </span>
+                                <span class="status-chip" id="sheet-status-chip"></span>
+                                <span class="distance-text" id="sheet-distance"></span>
                             </div>
-                            <h2 class="sheet-title">حديقة الحي السابع - المعادي</h2>
-                            <p class="sheet-subtitle">تشجير 120 شجرة ظل وتركيب شبكة ري بالتنقيط</p>
-                            <div class="progress-bar-container">
-                                <div class="progress-bar-fill" style="width: 65%;"></div>
-                            </div>
+                            <h2 class="sheet-title" id="sheet-title"></h2>
+                            <p class="sheet-description" id="sheet-description"></p>
                         </div>
-                    </div>
-                    <div class="sheet-actions">
-                        <button class="btn btn-primary btn-sheet-full">
-                            <span>عرض التفاصيل والتقدم</span>
-                            <span class="material-symbols-outlined">arrow_back</span>
-                        </button>
-                        <button class="icon-btn btn-square" aria-label="مشاركة المبادرة">
-                            <span class="material-symbols-outlined">share</span>
-                        </button>
+
+                        <div id="sheet-feedback" class="report-feedback" role="alert" aria-live="polite"></div>
+
+                        <div class="sheet-actions">
+                            <button type="button" class="btn btn-primary btn-sheet-full" id="btn-sheet-accept">
+                                <span class="material-symbols-outlined icon-sm">engineering</span>
+                                <span>قبول والبدء في العمل</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 

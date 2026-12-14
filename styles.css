@@ -1086,93 +1086,140 @@ body {
     background-color: rgba(192, 201, 195, 0.4);
 }
 
-/* Slidable Bottom Sheet Modal */
+/* Slidable Bottom Sheet Modal (Hidden by default until a pin is clicked) */
 .bottom-sheet {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 30;
+    z-index: 35;
+    max-height: 72%;
     background-color: var(--surface-container-lowest);
     border-top-left-radius: var(--radius-xl);
     border-top-right-radius: var(--radius-xl);
     border-top: 1px solid rgba(192, 201, 195, 0.4);
-    box-shadow: 0 -8px 24px -4px rgba(27, 77, 62, 0.14);
-    padding: 1rem;
+    box-shadow: 0 -8px 24px -4px rgba(27, 77, 62, 0.16);
+    padding: 0 1rem 1rem 1rem;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    transform: translateY(110%);
+    visibility: hidden;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.28s ease;
+    touch-action: none;
+}
+
+.bottom-sheet.is-open {
+    transform: translateY(0);
+    visibility: visible;
+}
+
+.bottom-sheet.is-dragging {
+    transition: none;
+}
+
+.sheet-drag-zone {
+    width: 100%;
+    padding: 12px 0 10px 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    cursor: grab;
+}
+
+.sheet-drag-zone:active {
+    cursor: grabbing;
 }
 
 .sheet-grab-handle {
     width: 48px;
-    height: 6px;
-    background-color: rgba(192, 201, 195, 0.6);
+    height: 5px;
+    background-color: rgba(192, 201, 195, 0.75);
     border-radius: var(--radius-full);
-    align-self: center;
 }
 
-.sheet-content {
+.sheet-loading {
+    padding: 1.5rem 0;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--on-surface-variant);
+}
+
+.sheet-body-dynamic {
     display: flex;
-    align-items: flex-start;
-    gap: 14px;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    touch-action: pan-y;
 }
 
-.sheet-thumb-wrapper {
-    position: relative;
-    width: 80px;
-    height: 80px;
+.sheet-body-dynamic[hidden],
+.sheet-loading[hidden] {
+    display: none;
+}
+
+.sheet-photos-strip {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+}
+
+.sheet-photos-strip:empty {
+    display: none;
+}
+
+.sheet-photo-item {
+    width: 120px;
+    height: 92px;
     border-radius: var(--radius-md);
-    overflow: hidden;
-    flex-shrink: 0;
-    border: 1px solid rgba(192, 201, 195, 0.3);
-}
-
-.sheet-thumb {
-    width: 100%;
-    height: 100%;
     object-fit: cover;
+    flex-shrink: 0;
+    border: 1px solid rgba(192, 201, 195, 0.4);
+    background-color: var(--surface-low);
 }
 
-.thumb-badge {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    background-color: rgba(27, 77, 62, 0.85);
-    color: #ffffff;
-    font-size: 10px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    display: flex;
-    align-items: center;
-    gap: 2px;
+.sheet-photos-strip.single-photo .sheet-photo-item {
+    width: 100%;
+    height: 150px;
 }
 
 .sheet-info {
-    flex: 1;
-    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
 }
 
 .sheet-status-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 4px;
+    gap: 8px;
 }
 
 .status-chip {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 10px;
+    gap: 5px;
+    padding: 3px 10px;
     border-radius: var(--radius-full);
     font-size: 11px;
     font-weight: 700;
 }
 
-.chip-tertiary {
+.status-chip.chip-problem {
+    background-color: var(--error-container);
+    color: var(--error);
+}
+
+.status-chip.chip-tertiary {
     background-color: var(--tertiary-fixed);
     color: var(--tertiary);
+}
+
+.status-chip.chip-completed {
+    background-color: var(--secondary-container);
+    color: var(--on-secondary-fixed);
 }
 
 .distance-text {
@@ -1188,34 +1235,14 @@ body {
     font-size: 16px;
     font-weight: 700;
     color: var(--primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.4;
 }
 
-.sheet-subtitle {
-    font-size: 12px;
+.sheet-description {
+    font-size: 13px;
     color: var(--on-surface-variant);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin-top: 2px;
-}
-
-.progress-bar-container {
-    width: 100%;
-    height: 8px;
-    background-color: var(--surface-container-high);
-    border-radius: var(--radius-full);
-    overflow: hidden;
-    margin-top: 8px;
-}
-
-.progress-bar-fill {
-    height: 100%;
-    background: linear-gradient(to left, var(--secondary), var(--primary-container));
-    border-radius: var(--radius-full);
-    transition: width 0.5s ease;
+    line-height: 1.55;
+    white-space: pre-line;
 }
 
 .sheet-actions {
@@ -1223,22 +1250,19 @@ body {
     align-items: center;
     gap: 10px;
     padding-top: 8px;
-    border-top: 1px solid rgba(192, 201, 195, 0.2);
+    border-top: 1px solid rgba(192, 201, 195, 0.25);
 }
 
 .btn-sheet-full {
     flex: 1;
-    height: 44px;
+    height: 46px;
     font-size: 14px;
     border-radius: var(--radius-md);
 }
 
-.btn-square {
-    width: 44px;
-    height: 44px;
-    border-radius: var(--radius-md);
-    background-color: var(--surface-container);
-    border: none;
+.btn-sheet-full:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
 }
 
 /* Custom Marker Styling for Leaflet */
